@@ -1,0 +1,62 @@
+name: Debug Android Build
+
+# TEMPORARY diagnostic workflow — publishes the real Gradle failure as a PR comment
+# so it can be read without downloading the Actions log bundle. Delete after use.
+
+on:
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Environment report
+        run: |
+          {
+            echo "java: $(java -version 2>&1 | head -1)"
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            echo "installed platforms: $(ls $ANDROID_HOME/platforms 2>/dev/null | tr '\n' ' ')"
+            echo "installed build-tools: $(ls $ANDROID_HOME/build-tools 2>/dev/null | tr '\n' ' ')"
+          } > env.log
+
+      - name: Assemble debug (capture)
+        id: build
+        continue-on-error: true
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace > build.log 2>&1
+          echo "exit=$?" >> build.log
+
+      - name: Publish failure to PR
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### Debug Android Build probe"
+            echo '```'
+            cat env.log
+            echo '```'
+            echo "**Result:** ${{ steps.build.outcome }}"
+            echo '```text'
+            tail -n 400 build.log 2>/dev/null || echo "no build.log"
+            echo '```'
+          } > comment.md
+          gh pr comment ${{ github.event.pull_request.number }} --body-file comment.md
