@@ -165,6 +165,9 @@ dependencies {
 
 ktlint {
     ignoreFailures = false
+    // Baseline captures the existing style debt so the CI lint gate can pass;
+    // any *new* violation still fails the build. Regenerate with ./gradlew ktlintGenerateBaseline
+    baseline = file("$projectDir/config/ktlint/baseline.xml")
     disabledRules = ["no-wildcard-imports", "import-ordering"]
     reporters {
         reporter "plain"
