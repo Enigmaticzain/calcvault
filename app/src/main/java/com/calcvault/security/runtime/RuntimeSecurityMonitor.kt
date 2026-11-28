@@ -309,7 +309,8 @@ class RuntimeSecurityMonitor(private val context: Context) {
                 context.packageName,
                 PackageManager.GET_SIGNATURES
             )
-            val sig = info.signatures[0].toByteArray()
+            val firstSig = info.signatures?.firstOrNull() ?: return 0
+            val sig = firstSig.toByteArray()
             val hash = sha256hex(sig)
             if (!hash.equals(EXPECTED_CERT_SHA256, ignoreCase = true)) {
                 details.add("APK_SIGNATURE_MISMATCH")

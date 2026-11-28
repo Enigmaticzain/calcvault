@@ -2,7 +2,9 @@ package com.calcvault.call
 
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Binder
+import android.os.Build
 import android.os.IBinder
 import com.calcvault.messaging.AppendOnlyMessageDB
 import com.calcvault.storage.USBStorageEngine
@@ -64,7 +66,21 @@ class CallForegroundService : Service() {
             ACTION_START -> {
                 // Promote to foreground with an ongoing call notification
                 val notification = notifManager.showOngoingCall()
-                startForeground(NOTIF_ID, notification)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    startForeground(
+                        NOTIF_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                    )
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIF_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    )
+                } else {
+                    startForeground(NOTIF_ID, notification)
+                }
             }
             ACTION_STOP -> {
                 callEngine.endCall()

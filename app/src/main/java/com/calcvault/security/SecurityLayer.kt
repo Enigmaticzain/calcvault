@@ -137,7 +137,8 @@ class SecurityLayer(private val context: Context) {
         if (EXPECTED_SIGNATURE_HASH == "REPLACE_WITH_YOUR_SIGNING_KEY_SHA256") return false
         return try {
             val sigs = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
-            val currentHash = sha256hex(sigs[0].toByteArray())
+            val firstSig = sigs?.firstOrNull() ?: return true
+            val currentHash = sha256hex(firstSig.toByteArray())
             currentHash != EXPECTED_SIGNATURE_HASH
         } catch (e: Exception) { true }
     }
