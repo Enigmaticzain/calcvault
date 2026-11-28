@@ -47,13 +47,13 @@ jobs:
           echo "sdk.dir=${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
           cat local.properties
 
-      - name: Assemble debug (capture)
+      - name: Assemble release (capture)
         id: build
         continue-on-error: true
         run: |
           chmod +x gradlew
           set +e
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace > build.log 2>&1
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace > build.log 2>&1
           code=$?
           echo "gradle exit=$code" >> build.log
           exit 0
