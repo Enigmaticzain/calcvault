@@ -37,8 +37,10 @@ class CalculatorActivity : AppCompatActivity() {
     private val LONG_PRESS_DURATION = 3000L
 
     private val longPressRunnable = Runnable {
-        longPressTriggered = true
-        triggerUnlockFlow()
+        if (unlockManager.getStealthTriggerMode() == "LONG_PRESS") {
+            longPressTriggered = true
+            triggerUnlockFlow()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -136,21 +138,32 @@ class CalculatorActivity : AppCompatActivity() {
     }
 
     private fun checkStealthTrigger(evaluatedResult: String) {
-        val rawExpression = viewModel.getRawExpression()
+        val rawExpression = viewModel.getRawExpression().trim()
 
-        val isSecretNumber = rawExpression.trim() == "98765"
-        val isFibonacciPattern = rawExpression.trim() == "1+1+2+3+5"
-        val isLeetResult = evaluatedResult.trim() == "1337.0" || evaluatedResult.trim() == "1337"
-        val isPanicCode = rawExpression.trim() == "9999"
-
-        if (isPanicCode) {
-            lifecycleScope.launch {
-                SecurityUtils.panicWipe(this@CalculatorActivity)
+        // 1. Check Panic Destruction Code (if enabled)
+        if (unlockManager.isPanicCodeEnabled()) {
+            val panicCode = unlockManager.getPanicCode().trim()
+            if (panicCode.isNotBlank() && rawExpression == panicCode) {
+                lifecycleScope.launch {
+                    SecurityUtils.panicWipe(this@CalculatorActivity)
+                }
+                return
             }
-            return
         }
 
-        if (isSecretNumber || isFibonacciPattern || isLeetResult) {
+        // 2. Check Single Active Stealth Trigger (chosen by user)
+        val mode = unlockManager.getStealthTriggerMode()
+        val customCode = unlockManager.getStealthTriggerCode().trim()
+
+        val isTriggered = when (mode) {
+            "CUSTOM_CODE" -> rawExpression == customCode
+            "FIBONACCI" -> rawExpression == "1+1+2+3+5"
+            "LEET" -> evaluatedResult.trim() == "1337.0" || evaluatedResult.trim() == "1337"
+            "LONG_PRESS" -> false // Handled via Long-press on '=' button
+            else -> rawExpression == customCode
+        }
+
+        if (isTriggered) {
             viewModel.onClear()
             triggerUnlockFlow()
         }

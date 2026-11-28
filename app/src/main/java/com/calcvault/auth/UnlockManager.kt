@@ -74,6 +74,13 @@ class UnlockManager private constructor(context: Context) {
         private const val KEY_ACTIVE_ANIMATED_THEME = "setting_active_animated_theme"
         private const val KEY_MOOD_UI_ADAPTATION = "setting_mood_ui_adaptation"
 
+        // Stealth & Panic & Retention
+        private const val KEY_STEALTH_TRIGGER_MODE = "stealth_trigger_mode"
+        private const val KEY_STEALTH_TRIGGER_CODE = "stealth_trigger_code"
+        private const val KEY_PANIC_ENABLED = "panic_code_enabled"
+        private const val KEY_PANIC_CODE = "panic_code_string"
+        private const val KEY_SURVIVE_UNINSTALL = "survive_uninstall_enabled"
+
         private const val TIER_1_ATTEMPTS = 5
         private const val TIER_1_DURATION_MS = 10 * 60 * 60 * 1000L
         private const val TIER_2_ATTEMPTS = 15
@@ -476,6 +483,47 @@ class UnlockManager private constructor(context: Context) {
         return Base64.getEncoder().encodeToString(bytes)
     }
 
+    // ── Stealth & Panic & Retention Configuration ──────────────────────────
+
+    fun getStealthTriggerMode(): String = prefs.getString(KEY_STEALTH_TRIGGER_MODE, "CUSTOM_CODE") ?: "CUSTOM_CODE"
+
+    fun setStealthTriggerMode(mode: String) {
+        prefs.edit().putString(KEY_STEALTH_TRIGGER_MODE, mode).apply()
+        saveAuthBackup()
+    }
+
+    fun getStealthTriggerCode(): String = prefs.getString(KEY_STEALTH_TRIGGER_CODE, "98765") ?: "98765"
+
+    fun setStealthTriggerCode(code: String) {
+        prefs.edit().putString(KEY_STEALTH_TRIGGER_CODE, code).apply()
+        saveAuthBackup()
+    }
+
+    fun isPanicCodeEnabled(): Boolean = prefs.getBoolean(KEY_PANIC_ENABLED, true)
+
+    fun setPanicCodeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PANIC_ENABLED, enabled).apply()
+        saveAuthBackup()
+    }
+
+    fun getPanicCode(): String = prefs.getString(KEY_PANIC_CODE, "9999") ?: "9999"
+
+    fun setPanicCode(code: String) {
+        prefs.edit().putString(KEY_PANIC_CODE, code).apply()
+        saveAuthBackup()
+    }
+
+    fun isSurviveUninstallEnabled(): Boolean = prefs.getBoolean(KEY_SURVIVE_UNINSTALL, true)
+
+    fun setSurviveUninstallEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SURVIVE_UNINSTALL, enabled).apply()
+        if (enabled) {
+            saveAuthBackup()
+        } else {
+            clearAuthBackup()
+        }
+    }
+
     // ── Persistent Auth Backup ─────────────────────────────────────────────
 
     private fun getPersistentRoot(): File {
@@ -492,6 +540,7 @@ class UnlockManager private constructor(context: Context) {
     }
 
     private fun saveAuthBackup() {
+        if (!isSurviveUninstallEnabled()) return
         backupScope.launch {
             backupMutex.withLock {
                 try {

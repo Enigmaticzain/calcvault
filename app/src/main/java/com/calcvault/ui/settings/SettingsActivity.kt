@@ -83,6 +83,27 @@ class SettingsActivity : AppCompatActivity() {
         addSectionTitle("🔐 Security")
         addSettingRow("Change Passphrase") { showChangePassphrase() }
         addSettingRow("Change Decoy Passphrase") { showChangeDecoy() }
+        addSettingRow("Stealth Unlock Method", secondary = getStealthModeDisplayName()) {
+            showStealthTriggerModeChooser()
+        }
+        if (unlockManager.getStealthTriggerMode() == "CUSTOM_CODE") {
+            addSettingRow("Custom Stealth Code", secondary = unlockManager.getStealthTriggerCode()) {
+                showEditStealthCodeDialog()
+            }
+        }
+        addSettingToggle("Enable Panic Destruction Code", unlockManager.isPanicCodeEnabled()) { enabled ->
+            unlockManager.setPanicCodeEnabled(enabled)
+            rebuildUI()
+        }
+        if (unlockManager.isPanicCodeEnabled()) {
+            addSettingRow("Panic Destruction Code", secondary = unlockManager.getPanicCode()) {
+                showEditPanicCodeDialog()
+            }
+        }
+        addSettingToggle("Keep Data Across Uninstall", unlockManager.isSurviveUninstallEnabled()) { enabled ->
+            unlockManager.setSurviveUninstallEnabled(enabled)
+            toast(if (enabled) "Data snapshot enabled for uninstalls" else "App-scoped storage only (data deleted on uninstall)")
+        }
         addSettingToggle("Enable Face/Fingerprint Lock", SessionManager.isBiometricEnabled) { enabled ->
             if (!biometricHelper.isAvailable()) {
                 SessionManager.isBiometricEnabled = false
@@ -1161,6 +1182,85 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun getStealthModeDisplayName(): String {
+        return when (unlockManager.getStealthTriggerMode()) {
+            "CUSTOM_CODE" -> "Custom Code (${unlockManager.getStealthTriggerCode()})"
+            "FIBONACCI" -> "Fibonacci Pattern (1+1+2+3+5)"
+            "LEET" -> "Leet Code (1337)"
+            "LONG_PRESS" -> "Long Press Equals (=)"
+            else -> "Custom Code"
+        }
+    }
+
+    private fun showStealthTriggerModeChooser() {
+        val modes = arrayOf("CUSTOM_CODE", "FIBONACCI", "LEET", "LONG_PRESS")
+        val names = arrayOf(
+            "Custom Code (User specified)",
+            "Fibonacci Pattern (1+1+2+3+5)",
+            "Leet Result (1337)",
+            "Long Press Equals (=) Button"
+        )
+        val currentIdx = modes.indexOf(unlockManager.getStealthTriggerMode()).coerceAtLeast(0)
+
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Select Stealth Unlock Trigger")
+            .setSingleChoiceItems(names, currentIdx) { dialog, which ->
+                unlockManager.setStealthTriggerMode(modes[which])
+                toast("Stealth trigger updated")
+                dialog.dismiss()
+                rebuildUI()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showEditStealthCodeDialog() {
+        val et = EditText(this).apply {
+            hint = "Enter Custom Stealth Code (e.g. 98765)"
+            setText(unlockManager.getStealthTriggerCode())
+            setPadding(40, 30, 40, 30)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Set Custom Stealth Code")
+            .setView(et)
+            .setPositiveButton("Save") { _, _ ->
+                val code = et.text.toString().trim()
+                if (code.isNotBlank()) {
+                    unlockManager.setStealthTriggerCode(code)
+                    toast("Custom stealth code saved")
+                    rebuildUI()
+                } else {
+                    toast("Code cannot be empty")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showEditPanicCodeDialog() {
+        val et = EditText(this).apply {
+            hint = "Enter Panic Destruction Code (e.g. 9999)"
+            setText(unlockManager.getPanicCode())
+            setPadding(40, 30, 40, 30)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Set Panic Destruction Code")
+            .setMessage("Entering this code on the calculator will immediately perform a multi-pass wipe of all local data.")
+            .setView(et)
+            .setPositiveButton("Save") { _, _ ->
+                val code = et.text.toString().trim()
+                if (code.isNotBlank()) {
+                    unlockManager.setPanicCode(code)
+                    toast("Panic code updated")
+                    rebuildUI()
+                } else {
+                    toast("Code cannot be empty")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
