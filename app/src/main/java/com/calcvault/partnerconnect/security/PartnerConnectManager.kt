@@ -288,7 +288,11 @@ class PartnerConnectManager private constructor(context: Context) {
         sessions.terminateEverything()
         active.forEach {
             permissions.endSession(it, "terminate_all")
-            ledger.record(AuditEventType.SESSION_TERMINATED, sessionId = it, detail = mapOf("reason" to "terminate_all"))
+            ledger.record(
+                AuditEventType.SESSION_TERMINATED,
+                sessionId = it,
+                detail = mapOf("reason" to "terminate_all")
+            )
         }
     }
 

@@ -23,12 +23,16 @@ object CompanionBridgeConstants {
     const val OP_FILES_LIST = "files.list"
     const val OP_FILES_UPLOAD = "files.upload"
     const val OP_FILES_DOWNLOAD = "files.download"
+    const val OP_SECURITY_SYNC = "security.sync"
+    const val OP_SECURITY_COMMAND = "security.command"
 
     val SUPPORTED_OPS = setOf(
         OP_BACKUP_CREATE,
         OP_BACKUP_RESTORE,
         OP_FILES_LIST,
         OP_FILES_UPLOAD,
-        OP_FILES_DOWNLOAD
+        OP_FILES_DOWNLOAD,
+        OP_SECURITY_SYNC,
+        OP_SECURITY_COMMAND
     )
 }

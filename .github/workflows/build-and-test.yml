@@ -156,15 +156,41 @@ jobs:
           name: calcvault-companion_1.0.0_amd64.deb
           path: companion/dist/calcvault-companion_1.0.0_amd64.deb
 
+  companion-tests:
+    name: Companion Tests (validation + Security Command Center)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Companion Dependencies
+        run: |
+          cd companion
+          npm install
+
+      - name: Run companion validation suite
+        run: |
+          cd companion
+          npm run validate
+
+      - name: Run Security Command Center test suite
+        run: |
+          cd companion
+          npm run test:scc
+
   result:
     name: Build Result
     runs-on: ubuntu-latest
-    needs: [lint, build, unit-tests, companion-deb, integration-tests]
+    needs: [lint, build, unit-tests, companion-deb, integration-tests, companion-tests]
     if: always()
     steps:
       - name: Check build status
         run: |
-          if [ "${{ needs.lint.result }}" = "failure" ] || [ "${{ needs.build.result }}" = "failure" ] || [ "${{ needs.unit-tests.result }}" = "failure" ] || [ "${{ needs.companion-deb.result }}" = "failure" ] || [ "${{ needs.integration-tests.result }}" = "failure" ]; then
+          if [ "${{ needs.lint.result }}" = "failure" ] || [ "${{ needs.build.result }}" = "failure" ] || [ "${{ needs.unit-tests.result }}" = "failure" ] || [ "${{ needs.companion-deb.result }}" = "failure" ] || [ "${{ needs.integration-tests.result }}" = "failure" ] || [ "${{ needs.companion-tests.result }}" = "failure" ]; then
             echo "❌ Build pipeline failed"
             exit 1
           fi

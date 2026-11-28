@@ -210,7 +210,9 @@ class PartnerPairingActivity : AppCompatActivity() {
                 row.addView(actionButton("Revoke", "#EF5350") {
                     AlertDialog.Builder(this)
                         .setTitle("Revoke ${device.displayName}?")
-                        .setMessage("All sessions end immediately and this device cannot re-pair without your approval.")
+                        .setMessage(
+                            "All sessions end immediately and this device cannot re-pair without your approval."
+                        )
                         .setPositiveButton("Revoke") { _, _ ->
                             manager.revokeDevice(device.deviceId)
                             renderDevices()

@@ -119,7 +119,9 @@ class SecurityCenterActivity : AppCompatActivity() {
                 row.addView(button("Revoke", "#E57373") {
                     AlertDialog.Builder(this)
                         .setTitle("Revoke device?")
-                        .setMessage("Sessions end immediately. This device cannot re-pair without your explicit approval.")
+                        .setMessage(
+                            "Sessions end immediately. This device cannot re-pair without your explicit approval."
+                        )
                         .setPositiveButton("Revoke") { _, _ ->
                             manager.revokeDevice(device.deviceId)
                             refresh()

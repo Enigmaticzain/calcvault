@@ -69,7 +69,8 @@ class SessionPermissionTracker(
                     .forEach { forceStop(it.sessionId, capability, "global_switch_off") }
             }
         }
-        emit(PermissionEvent("", capability, if (enabled) PermissionPhase.GRANTED else PermissionPhase.REVOKED, clock(), reason))
+        val phase = if (enabled) PermissionPhase.GRANTED else PermissionPhase.REVOKED
+        emit(PermissionEvent("", capability, phase, clock(), reason))
     }
 
     @Synchronized

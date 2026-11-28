@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import org.java_websocket.WebSocket
 import org.java_websocket.handshake.ClientHandshake
 import org.java_websocket.server.WebSocketServer
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -366,6 +367,81 @@ class CompanionBridgeServer(
                     )
                 }.onFailure { err ->
                     sendOperationError(conn, state, requestId, err.message ?: "download_failed")
+                }
+            }
+
+            CompanionBridgeConstants.OP_SECURITY_SYNC -> scope.launch {
+                runCatching {
+                    val manager = com.calcvault.partnerconnect.security.PartnerConnectManager.getInstance(context)
+                    val fromSeq = args.optLong("fromSeq", 1L)
+                    val events = JSONArray()
+                    manager.ledger.events(fromSeq = fromSeq).forEach { events.put(manager.ledger.eventToJson(it)) }
+                    val sessions = JSONArray()
+                    manager.sessions.activeSessions().forEach { s ->
+                        sessions.put(
+                            JSONObject()
+                                .put("sessionId", s.sessionId)
+                                .put("deviceId", s.deviceId)
+                                .put("startedAt", s.createdAt)
+                                .put("expiresAt", s.expiresAt)
+                                .put("type", "PARTNER_SESSION")
+                        )
+                    }
+                    sendSecure(
+                        conn,
+                        state,
+                        JSONObject()
+                            .put("type", "op_result")
+                            .put("requestId", requestId)
+                            .put("ok", true)
+                            .put(
+                                "result",
+                                JSONObject()
+                                    .put("deviceId", manager.localDeviceId())
+                                    .put("events", events)
+                                    .put("liveSessions", sessions)
+                                    .put("suspended", manager.isSuspended())
+                            )
+                    )
+                }.onFailure { err ->
+                    sendOperationError(conn, state, requestId, err.message ?: "security_sync_failed")
+                }
+            }
+
+            CompanionBridgeConstants.OP_SECURITY_COMMAND -> scope.launch {
+                runCatching {
+                    val manager = com.calcvault.partnerconnect.security.PartnerConnectManager.getInstance(context)
+                    val action = args.optString("action", "")
+                    when (action) {
+                        "terminate_session" -> manager.terminateSession(args.optString("sessionId", ""))
+                        "terminate_all" -> manager.terminateAllSessions()
+                        "revoke_device" -> manager.revokeDevice(args.optString("deviceId", ""))
+                        "suspend" -> manager.suspendPartnerConnect()
+                        "resume" -> manager.resumePartnerConnect()
+                        "disable_capability" -> manager.setCapabilityGloballyEnabled(
+                            com.calcvault.partnerconnect.core.SensitiveCapability
+                                .valueOf(args.optString("capability", "MICROPHONE")),
+                            false
+                        )
+                        "enable_capability" -> manager.setCapabilityGloballyEnabled(
+                            com.calcvault.partnerconnect.core.SensitiveCapability
+                                .valueOf(args.optString("capability", "MICROPHONE")),
+                            true
+                        )
+                        "rotate_credentials" -> manager.rotateCredentials(args.optString("deviceId", ""))
+                        else -> throw IllegalArgumentException("unknown_security_action")
+                    }
+                    sendSecure(
+                        conn,
+                        state,
+                        JSONObject()
+                            .put("type", "op_result")
+                            .put("requestId", requestId)
+                            .put("ok", true)
+                            .put("result", JSONObject().put("action", action))
+                    )
+                }.onFailure { err ->
+                    sendOperationError(conn, state, requestId, err.message ?: "security_command_failed")
                 }
             }
 

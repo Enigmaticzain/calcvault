@@ -126,7 +126,8 @@ class PairingProtocol(
         }
 
         fun safetyNumberFor(identityA: ByteArray, identityB: ByteArray): String {
-            val sorted = listOf(identityA, identityB).sortedWith(compareBy { it.joinToString("") { b -> "%02x".format(b) } })
+            val sorted = listOf(identityA, identityB)
+            .sortedWith(compareBy { key -> key.joinToString("") { b -> "%02x".format(b) } })
             val digest = MessageDigest.getInstance("SHA-256")
             sorted.forEach { digest.update(it) }
             return digest.digest().joinToString("") { "%02x".format(it) }

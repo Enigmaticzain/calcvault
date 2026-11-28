@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CalcVault Security Command Center</title>
+  <link rel="stylesheet" href="/scc.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>CalcVault Security Command Center</h1>
+      <p class="subtitle">Every sensitive access is visible, attributable, auditable and revocable.</p>
+    </div>
+    <div class="topbar-actions">
+      <span id="ledgerBadge" class="badge">Ledger: …</span>
+      <span id="sessionBadge" class="badge">Desktop session active</span>
+      <button id="exportBtn" class="btn secondary">Export audit</button>
+      <button id="refreshBtn" class="btn">Refresh</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="overview">Overview</button>
+    <button class="tab" data-tab="ledger">Access ledger</button>
+    <button class="tab" data-tab="live">Live monitoring</button>
+    <button class="tab" data-tab="alerts">Alerts</button>
+    <button class="tab" data-tab="devices">Devices &amp; sessions</button>
+    <button class="tab" data-tab="investigate">Incident investigation</button>
+    <button class="tab" data-tab="settings">Settings</button>
+  </nav>
+
+  <main>
+    <!-- OVERVIEW -->
+    <section id="tab-overview" class="tab-panel active">
+      <div class="cards" id="overviewCards"></div>
+      <div class="panel">
+        <h2>Verification</h2>
+        <div id="verificationBox"></div>
+      </div>
+      <div class="panel">
+        <h2>Latest security events</h2>
+        <table class="ledger" id="overviewEvents">
+          <thead>
+            <tr><th>Time</th><th>Event</th><th>Device</th><th>Session</th><th>Validation</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- LEDGER -->
+    <section id="tab-ledger" class="tab-panel">
+      <div class="panel">
+        <h2>Filters</h2>
+        <div class="filters">
+          <label>From <input type="datetime-local" id="filterFrom" /></label>
+          <label>To <input type="datetime-local" id="filterTo" /></label>
+          <label>Device <input type="text" id="filterDevice" placeholder="device id" /></label>
+          <label>Type
+            <select id="filterType">
+              <option value="">all</option>
+            </select>
+          </label>
+          <label>Capability
+            <select id="filterCapability">
+              <option value="">all</option>
+              <option>MICROPHONE</option>
+              <option>CAMERA</option>
+              <option>SCREEN_SHARE</option>
+              <option>REMOTE_INPUT</option>
+              <option>LOCATION</option>
+            </select>
+          </label>
+          <label>Validation
+            <select id="filterValidation">
+              <option value="">all</option>
+              <option>VERIFIED</option>
+              <option>CLIENT_REPORTED</option>
+              <option>UNVERIFIED</option>
+            </select>
+          </label>
+          <label>Min severity
+            <select id="filterSeverity">
+              <option value="">any</option>
+              <option value="1">1+</option>
+              <option value="2">2+</option>
+              <option value="3">3+</option>
+              <option value="4">4+</option>
+              <option value="5">5</option>
+            </select>
+          </label>
+          <button id="applyFiltersBtn" class="btn">Apply</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Access ledger <span class="hint" id="ledgerCount"></span></h2>
+        <table class="ledger" id="ledgerTable">
+          <thead>
+            <tr>
+              <th>Time</th><th>Seq</th><th>Event</th><th>Phase</th><th>Capability</th>
+              <th>Actor</th><th>Target</th><th>Session</th><th>Source</th><th>Validation</th><th>Detail</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- LIVE -->
+    <section id="tab-live" class="tab-panel">
+      <div class="panel">
+        <h2>Active sessions</h2>
+        <table class="ledger" id="liveSessions">
+          <thead>
+            <tr><th>Device</th><th>Session</th><th>Type</th><th>Started</th><th>Permissions</th><th></th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="panel">
+        <h2>Emergency controls</h2>
+        <div class="controls">
+          <button class="btn danger" data-control="terminate_all" data-device="">Terminate all sessions</button>
+          <button class="btn danger" data-control="suspend" data-device="">Suspend Partner Connect</button>
+          <button class="btn danger" data-control="disable_capability" data-device="" data-capability="MICROPHONE">Disable microphone</button>
+          <button class="btn danger" data-control="disable_capability" data-device="" data-capability="CAMERA">Disable camera</button>
+          <button class="btn danger" data-control="disable_capability" data-device="" data-capability="SCREEN_SHARE">Disable screen share</button>
+          <button class="btn danger" data-control="disable_capability" data-device="" data-capability="REMOTE_INPUT">Disable remote input</button>
+          <button class="btn success" data-control="resume" data-device="">Resume Partner Connect</button>
+        </div>
+        <p class="hint">
+          Controls are queued to the selected device and executed by the phone app even when the
+          partner's device is offline (subject to phone connectivity to this companion).
+          Sensitive actions require step-up re-authentication.
+        </p>
+      </div>
+    </section>
+
+    <!-- ALERTS -->
+    <section id="tab-alerts" class="tab-panel">
+      <div class="panel">
+        <h2>Security alerts</h2>
+        <div id="alertsList"></div>
+      </div>
+    </section>
+
+    <!-- DEVICES -->
+    <section id="tab-devices" class="tab-panel">
+      <div class="panel">
+        <h2>Devices</h2>
+        <table class="ledger" id="devicesTable">
+          <thead>
+            <tr><th>Device</th><th>State</th><th>Last seen</th><th></th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="panel">
+        <h2>Desktop sessions</h2>
+        <table class="ledger" id="desktopSessions">
+          <thead>
+            <tr><th>Session</th><th>Created</th><th>Expires</th><th></th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <h2>Desktop login history</h2>
+        <div id="loginHistory" class="hint"></div>
+      </div>
+    </section>
+
+    <!-- INVESTIGATE -->
+    <section id="tab-investigate" class="tab-panel">
+      <div class="panel">
+        <h2>Incident investigation</h2>
+        <div class="filters">
+          <label>From <input type="datetime-local" id="invFrom" /></label>
+          <label>To <input type="datetime-local" id="invTo" /></label>
+          <label>Device <input type="text" id="invDevice" /></label>
+          <label>Session <input type="text" id="invSession" /></label>
+          <button id="investigateBtn" class="btn">Investigate</button>
+        </div>
+        <div id="investigationSummary"></div>
+        <div id="investigationTimeline"></div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="panel">
+        <h2>Security PIN (step-up authentication)</h2>
+        <p class="hint">
+          Sensitive controls (session termination, mass revocation, credential changes) require
+          this PIN on top of your desktop session. The PIN is stored as a salted hash — never in
+          plain text or in browser storage.
+        </p>
+        <div class="filters">
+          <input type="password" id="pinInput" placeholder="4–12 digits" />
+          <button id="setPinBtn" class="btn">Set / change PIN</button>
+        </div>
+        <div id="pinStatus" class="hint"></div>
+      </div>
+      <div class="panel">
+        <h2>About validation states</h2>
+        <p class="hint">
+          <strong>verified</strong> — record chain linkage recomputed and intact on this desktop.<br />
+          <strong>client-reported</strong> — accepted from the phone as its starting anchor; contents
+          reported but not independently provable.<br />
+          <strong>UNVERIFIED</strong> — linkage broken, sequence gap or malformed; treat as a
+          potential tampering signal and investigate.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Step-up modal -->
+  <div id="stepUpModal" class="modal hidden">
+    <div class="modal-box">
+      <h3>Confirm it's you</h3>
+      <p>Enter your Security PIN to authorize this action.</p>
+      <input type="password" id="stepUpPin" placeholder="Security PIN" />
+      <div class="modal-actions">
+        <button id="stepUpCancel" class="btn secondary">Cancel</button>
+        <button id="stepUpConfirm" class="btn">Authorize</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.__CV_CONFIG__ = {
+      apiToken: "__CV_API_TOKEN__",
+      sessionTtlMs: Number("__CV_SESSION_TTL_MS__") || 900000,
+    };
+  </script>
+  <script src="/scc.js"></script>
+</body>
+</html>

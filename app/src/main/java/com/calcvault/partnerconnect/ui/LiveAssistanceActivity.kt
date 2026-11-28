@@ -304,7 +304,8 @@ class LiveAssistanceActivity : AppCompatActivity() {
         if (activeSessionId.isNotEmpty()) {
             lines.add("Active session: ${activeSessionType?.label ?: ""} ($activeSessionId)")
             lines.add("Active: ${manager.permissions.activeCapabilities(activeSessionId).joinToString { it.label }}")
-            lines.add("Granted but not active: ${manager.permissions.grantedNotActive(activeSessionId).joinToString { it.label }}")
+            val grantedIdle = manager.permissions.grantedNotActive(activeSessionId).joinToString { it.label }
+            lines.add("Granted but not active: $grantedIdle")
         } else {
             lines.add("No active live session.")
         }

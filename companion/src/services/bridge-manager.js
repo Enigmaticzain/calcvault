@@ -432,6 +432,30 @@ export class BridgeManager extends EventEmitter {
     op.authorized.reject(error);
   }
 
+  /**
+   * Security Command Center: pull the phone's security audit ledger, live
+   * sessions and suspension state over the encrypted bridge.
+   */
+  async requestSecuritySync(fromSeq = 1) {
+    this.ensureSession();
+    const operation = this.beginOperation("security.sync", { fromSeq }, { requireApproval: true, protocol: 1 });
+    return operation.result;
+  }
+
+  /**
+   * Security Command Center: deliver an emergency control to the phone
+   * (terminate sessions, revoke device, disable capabilities, suspend...).
+   */
+  async sendSecurityCommand(action, payload = {}) {
+    this.ensureSession();
+    const operation = this.beginOperation(
+      "security.command",
+      { action, ...payload },
+      { requireApproval: true, protocol: 1 }
+    );
+    return operation.result;
+  }
+
   async handleSecureMessage(message) {
     switch (message.type) {
       case "ping":
