@@ -41,6 +41,12 @@ jobs:
           sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "platform-tools" > sdk.log 2>&1 || true
           tail -n 20 sdk.log || true
 
+      - name: Configure SDK path
+        run: |
+          env | grep -iE 'android|java_home|gradle' | tee env-gradle.log || true
+          echo "sdk.dir=${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
+          cat local.properties
+
       - name: Assemble debug (capture)
         id: build
         continue-on-error: true
@@ -63,6 +69,7 @@ jobs:
             echo "**Gradle step:** ${{ steps.build.outcome }}"
             echo '```text'
             cat env.log 2>/dev/null
+            cat env-gradle.log 2>/dev/null
             echo '```'
             echo '```text'
             if [ -f build.log ]; then tail -n 500 build.log; else echo "no build.log"; fi

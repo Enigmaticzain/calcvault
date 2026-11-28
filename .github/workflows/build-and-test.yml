@@ -55,8 +55,12 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
       
+      # AGP cannot always pick up the runner's preinstalled SDK from the environment
+      - name: Point Gradle at the Android SDK
+        run: echo "sdk.dir=${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
+
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew :app:assembleDebug --no-daemon
       
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -80,8 +84,11 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
       
+      - name: Point Gradle at the Android SDK
+        run: echo "sdk.dir=${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
+
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
       
       - name: Upload test results
         if: always()
