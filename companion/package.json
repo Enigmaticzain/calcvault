@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "Local-first secure desktop companion for CalcVault Android (USB/ADB Only)",
   "author": "CalcVault Security <security@calcvault.org>",
+  "license": "MIT",
   "homepage": "https://github.com/Enigmaticzain/calcvault",
   "type": "module",
   "main": "src/electron-main.js",
@@ -26,6 +27,7 @@
   "build": {
     "appId": "com.calcvault.companion",
     "productName": "CalcVault Companion",
+    "executableName": "calcvault-companion",
     "directories": {
       "output": "dist"
     },
