@@ -14,7 +14,6 @@
 -repackageclasses 'a'
 -allowaccessmodification
 -overloadaggressively
--flattenpackagehierarchy
 
 # ─── Remove all logging (strip Log.d, Log.e, etc.) ──────────
 -assumenosideeffects class android.util.Log {
@@ -53,3 +52,44 @@
 
 # ─── Lottie ──────────────────────────────────────────────────
 -keep class com.airbnb.lottie.** { *; }
+
+# ─── Missing JVM-only classes pulled in transitively ────────
+# Ktor's IntellijIdeaDebugDetector references java.lang.management, which does
+# not exist on Android and is only reachable in a debugger/JVM context.
+-dontwarn java.lang.management.**
+-dontwarn java.awt.**
+-dontwarn javax.naming.**
+-dontwarn org.slf4j.**
+
+# ─── Ktor ───────────────────────────────────────────────────
+-dontwarn io.ktor.**
+-keep class io.ktor.util.debug.** { *; }
+-keep class io.ktor.serialization.gson.** { *; }
+
+# ─── Gson (reflection based model serialization) ────────────
+-keep class com.google.gson.** { *; }
+-keepclassmembers,allowobfuscation class * {
+    @com.google.gson.annotations.SerializedName <fields>;
+}
+-keepclassmembers class * {
+    @com.google.gson.annotations.Expose <fields>;
+}
+
+# ─── Room + SQLCipher generated code ────────────────────────
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
+-keep class androidx.room.RoomDatabase { *; }
+-keep class com.calcvault.data.db.** { *; }
+
+# ─── libsignal ──────────────────────────────────────────────
+-keep class org.signal.libsignal.** { *; }
+-keep class org.whispersystems.** { *; }
+-dontwarn org.signal.libsignal.**
+
+# ─── Glide / ZXing / barcode scanner ────────────────────────
+-keep class com.bumptech.glide.** { *; }
+-keep class com.google.zxing.** { *; }
+-keep class com.journeyapps.barcodescanner.** { *; }
+
+# ─── Ktor client/server at runtime ──────────────────────────
+-keepclassmembers class io.ktor.** { volatile <fields>; }
