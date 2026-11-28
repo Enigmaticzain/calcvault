@@ -5,6 +5,7 @@ import { createLogger } from "./util/logger.js";
 import { ensureDir } from "./util/fs.js";
 import { BackupStore } from "./services/backup-store.js";
 import { BridgeManager } from "./services/bridge-manager.js";
+import { SccService } from "./services/scc-service.js";
 import { createHttpServer } from "./api/http-server.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -27,12 +28,16 @@ export async function createCompanionApp(overrides = {}) {
   const backupStore = new BackupStore(config, logger);
   await backupStore.init();
 
+  const sccService = new SccService({ config, logger });
+  await sccService.init();
+
   const bridgeManager = new BridgeManager(config, logger, backupStore);
   const httpServer = await createHttpServer({
     config,
     logger,
     bridgeManager,
     backupStore,
+    sccService,
   });
 
   return {
@@ -40,6 +45,7 @@ export async function createCompanionApp(overrides = {}) {
     logger,
     bridgeManager,
     backupStore,
+    sccService,
     launchToken: httpServer.launchToken,
     launchUrl: `http://${config.bindHost}:${config.port}/?token=${httpServer.launchToken}`,
     async start() {

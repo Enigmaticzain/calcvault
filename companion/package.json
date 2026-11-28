@@ -11,6 +11,8 @@
     "start": "node src/main.js",
     "dev": "NODE_ENV=development node src/main.js",
     "validate": "node tests/run-validation.js",
+    "test:scc": "node tests/run-scc-tests.js",
+    "test": "node tests/run-validation.js && node tests/run-scc-tests.js",
     "electron": "electron .",
     "build:deb": "electron-builder --linux deb --x64"
   },

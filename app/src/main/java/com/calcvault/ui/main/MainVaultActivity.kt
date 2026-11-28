@@ -193,6 +193,12 @@ class MainVaultActivity : AppCompatActivity() {
             VaultItem("🎨", "Filters", "#00A6FB") { safeStart(Intent(this, FilterSettingsActivity::class.java), "Filters") },
             VaultItem("🔔", "Alerts", "#FFD166") { safeStart(Intent(this, NotificationSettingsActivity::class.java), "Notification Settings") },
             VaultItem("❤️", "Mood", "#FF375F") { safeStart(Intent(this, MoodActivity::class.java), "Mood") },
+            VaultItem("🤝", "Partner Connect", "#4DD0E1") {
+                safeStart(
+                    Intent(this, com.calcvault.partnerconnect.ui.PartnerConnectActivity::class.java),
+                    "Partner Connect"
+                )
+            },
             VaultItem("🏡", "House", "#F4A261") { safeStart(Intent(this, DualCompanionHouseActivity::class.java), "House") },
             VaultItem("🗂️", "Vault Files", "#90BE6D") { safeStart(Intent(this, VaultFilesActivity::class.java), "Vault Files") },
             VaultItem("⚙️", "Settings", "#8E8E93") { safeStart(Intent(this, SettingsActivity::class.java), "Settings") }

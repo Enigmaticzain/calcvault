@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Partner Assist accessibility service configuration.
+
+  Deliberately minimal capabilities:
+   - canRetrieveWindowContent="false": the service never reads window content.
+   - Event types limited to window state changes (used only to know the
+     foreground package for the security audit trail).
+   - Touch exploration / key interception are NOT enabled.
+  Input injection (gesture dispatch) is additionally gated in code by an
+  approved Partner Connect session, an explicit per-session arming action and
+  keyguard checks.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:notificationTimeout="200"
+    android:canRetrieveWindowContent="false"
+    android:canRequestFilterKeyEvents="false"
+    android:canPerformGestures="true"
+    android:accessibilityFlags="flagDefault"
+    android:description="@string/partner_assist_description" />

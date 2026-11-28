@@ -66,10 +66,24 @@ function createSessionStore(config) {
     }
   }
 
+  function list() {
+    const out = [];
+    for (const [sessionId, item] of sessions.entries()) {
+      out.push({ sessionId, createdAt: item.createdAt, expiresAt: item.expiresAt });
+    }
+    return out;
+  }
+
+  function invalidate(sessionId) {
+    return sessions.delete(String(sessionId || ""));
+  }
+
   return {
     create,
     get,
     cleanup,
+    list,
+    invalidate,
   };
 }
 
@@ -81,7 +95,7 @@ function extractStatusPayload(bridgeManager) {
   };
 }
 
-export async function createHttpServer({ config, logger, bridgeManager, backupStore }) {
+export async function createHttpServer({ config, logger, bridgeManager, backupStore, sccService }) {
   const app = express();
   const sessionStore = createSessionStore(config);
   const launchToken = randomBytes(18).toString("hex");
@@ -147,6 +161,14 @@ export async function createHttpServer({ config, logger, bridgeManager, backupSt
   });
 
   app.get("/", async (req, res) => {
+    await serveUiPage(req, res, "index.html");
+  });
+
+  app.get("/scc.html", async (req, res) => {
+    await serveUiPage(req, res, "scc.html");
+  });
+
+  async function serveUiPage(req, res, fileName) {
     const cookies = parseCookies(req);
     let session = sessionStore.get(cookies.cv_session || "");
 
@@ -158,18 +180,21 @@ export async function createHttpServer({ config, logger, bridgeManager, backupSt
       }
 
       session = sessionStore.create();
+      if (sccService) {
+        sccService.recordDesktopLogin(session.sessionId, req.ip || req.connection.remoteAddress);
+      }
       const maxAgeSeconds = Math.floor(config.sessionTtlMs / 1000);
       res.setHeader("Set-Cookie", `cv_session=${encodeURIComponent(session.sessionId)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}`);
-      res.redirect(302, "/");
+      res.redirect(302, `/${fileName === "index.html" ? "" : fileName}`);
       return;
     }
 
-    const htmlPath = path.join(config.webRoot, "index.html");
+    const htmlPath = path.join(config.webRoot, fileName);
     let html = await fs.readFile(htmlPath, "utf8");
     html = html.replaceAll("__CV_API_TOKEN__", session.apiToken);
     html = html.replaceAll("__CV_SESSION_TTL_MS__", String(config.sessionTtlMs));
     res.type("html").send(html);
-  });
+  }
 
   app.get("/styles.css", async (_, res) => {
     const cssPath = path.join(config.webRoot, "styles.css");
@@ -178,6 +203,16 @@ export async function createHttpServer({ config, logger, bridgeManager, backupSt
 
   app.get("/app.js", async (_, res) => {
     const jsPath = path.join(config.webRoot, "app.js");
+    res.type("application/javascript").send(await fs.readFile(jsPath, "utf8"));
+  });
+
+  app.get("/scc.css", async (_, res) => {
+    const cssPath = path.join(config.webRoot, "scc.css");
+    res.type("text/css").send(await fs.readFile(cssPath, "utf8"));
+  });
+
+  app.get("/scc.js", async (_, res) => {
+    const jsPath = path.join(config.webRoot, "scc.js");
     res.type("application/javascript").send(await fs.readFile(jsPath, "utf8"));
   });
 
@@ -205,6 +240,12 @@ export async function createHttpServer({ config, logger, bridgeManager, backupSt
   }
 
   app.use("/api", requireUiAuth);
+
+  // Security Command Center (desktop investigation interface)
+  if (sccService) {
+    const { registerSccRoutes } = await import("./scc-routes.js");
+    registerSccRoutes(app, { sccService, sessionStore, jsonError, validateOrigin, config, bridgeManager });
+  }
 
   app.get("/api/status", (_, res) => {
     res.json(extractStatusPayload(bridgeManager));
@@ -433,6 +474,10 @@ export async function createHttpServer({ config, logger, bridgeManager, backupSt
         ws.send(message);
       }
     }
+  }
+
+  if (sccService) {
+    sccService.setNotifier((type, payload) => broadcast(type, payload));
   }
 
   wsServer.on("connection", (ws, req) => {
