@@ -45,8 +45,12 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
       
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      # ubuntu-latest already ships the Android SDK; android-actions/setup-android@v3
+      # fails on current runner images and was killing this job before Gradle ever ran.
+      - name: Prepare Android SDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "platform-tools" > /dev/null 2>&1 || true
       
       - name: Make gradlew executable
         run: chmod +x gradlew

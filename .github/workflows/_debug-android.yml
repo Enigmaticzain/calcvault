@@ -24,39 +24,48 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
+      # No android-actions/setup-android here: the ubuntu-latest image already ships the SDK
       - name: Environment report
         run: |
           {
             echo "java: $(java -version 2>&1 | head -1)"
-            echo "ANDROID_HOME=$ANDROID_HOME"
-            echo "installed platforms: $(ls $ANDROID_HOME/platforms 2>/dev/null | tr '\n' ' ')"
-            echo "installed build-tools: $(ls $ANDROID_HOME/build-tools 2>/dev/null | tr '\n' ' ')"
-          } > env.log
+            echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+            echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+            echo "platforms: $(ls ${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms 2>/dev/null | tr '\n' ' ')"
+            echo "build-tools: $(ls ${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools 2>/dev/null | tr '\n' ' ')"
+          } | tee env.log
+
+      - name: Accept licenses
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "platform-tools" > sdk.log 2>&1 || true
+          tail -n 20 sdk.log || true
 
       - name: Assemble debug (capture)
         id: build
         continue-on-error: true
         run: |
           chmod +x gradlew
+          set +e
           ./gradlew :app:assembleDebug --no-daemon --stacktrace > build.log 2>&1
-          echo "exit=$?" >> build.log
+          code=$?
+          echo "gradle exit=$code" >> build.log
+          exit 0
 
-      - name: Publish failure to PR
+      - name: Publish result to PR
         if: always() && github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set +e
           {
             echo "### Debug Android Build probe"
-            echo '```'
-            cat env.log
-            echo '```'
-            echo "**Result:** ${{ steps.build.outcome }}"
+            echo "**Gradle step:** ${{ steps.build.outcome }}"
             echo '```text'
-            tail -n 400 build.log 2>/dev/null || echo "no build.log"
+            cat env.log 2>/dev/null
+            echo '```'
+            echo '```text'
+            if [ -f build.log ]; then tail -n 500 build.log; else echo "no build.log"; fi
             echo '```'
           } > comment.md
           gh pr comment ${{ github.event.pull_request.number }} --body-file comment.md
