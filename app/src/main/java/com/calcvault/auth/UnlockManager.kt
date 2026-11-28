@@ -2,7 +2,6 @@ package com.calcvault.auth
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.os.Environment
 import android.provider.Settings
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -480,8 +479,8 @@ class UnlockManager private constructor(context: Context) {
     // ── Persistent Auth Backup ─────────────────────────────────────────────
 
     private fun getPersistentRoot(): File {
-        val externalRoot = Environment.getExternalStorageDirectory()
-        val persistentDir = File(externalRoot, PERSISTENT_FOLDER_NAME)
+        val parentDir = appContext.getExternalFilesDir(null) ?: appContext.filesDir
+        val persistentDir = File(parentDir, PERSISTENT_FOLDER_NAME)
         if (!persistentDir.exists()) persistentDir.mkdirs()
         return persistentDir
     }
@@ -545,8 +544,8 @@ class UnlockManager private constructor(context: Context) {
 
         // 3. Clear persistent local vault folder
         try {
-            val externalRoot = Environment.getExternalStorageDirectory()
-            val persistentDir = File(externalRoot, PERSISTENT_FOLDER_NAME)
+            val parentDir = appContext.getExternalFilesDir(null) ?: appContext.filesDir
+            val persistentDir = File(parentDir, PERSISTENT_FOLDER_NAME)
             if (persistentDir.exists()) {
                 wipeDirectory(persistentDir)
                 persistentDir.delete()

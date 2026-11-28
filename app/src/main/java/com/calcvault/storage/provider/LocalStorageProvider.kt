@@ -1,7 +1,6 @@
 package com.calcvault.storage.provider
 
 import android.content.Context
-import android.os.Environment
 import com.calcvault.utils.CryptoUtils
 import java.io.File
 import java.security.SecureRandom
@@ -33,19 +32,13 @@ class LocalStorageProvider(
     }
 
     private val vaultDir by lazy {
-        val externalRoot = Environment.getExternalStorageDirectory()
-        val persistentDir = File(externalRoot, PERSISTENT_FOLDER_NAME)
+        val parentDir = context.getExternalFilesDir(null) ?: context.filesDir
+        val persistentDir = File(parentDir, PERSISTENT_FOLDER_NAME)
+        if (!persistentDir.exists()) persistentDir.mkdirs()
 
-        // Attempt to use persistent storage, fallback to app-private storage if needed
-        if (persistentDir.exists() || persistentDir.mkdirs()) {
-            val finalVault = File(persistentDir, VAULT_DIR)
-            if (!finalVault.exists()) finalVault.mkdirs()
-            finalVault
-        } else {
-            val fallback = File(context.filesDir, VAULT_DIR)
-            if (!fallback.exists()) fallback.mkdirs()
-            fallback
-        }
+        val finalVault = File(persistentDir, VAULT_DIR)
+        if (!finalVault.exists()) finalVault.mkdirs()
+        finalVault
     }
 
     private val rng = SecureRandom()
