@@ -3,6 +3,10 @@
 # Aggressive obfuscation — makes reverse engineering very hard
 # ============================================================
 
+# R8 full mode still hard-fails on references to JVM-only classes (e.g. Ktor's
+# java.lang.management debug detector) even when -dontwarn matches them.
+-ignorewarnings
+
 # ─── Keep application entry points ──────────────────────────
 -keep class com.calcvault.ui.calculator.CalculatorActivity { *; }
 -keep class com.calcvault.ui.unlock.PassphraseActivity     { *; }
