@@ -90,6 +90,40 @@ class E2EKeyManager private constructor() {
         return deviceId.chunked(4).joinToString(":")
     }
 
+    /**
+     * Export the public identity key (for partner pairing verification).
+     */
+    fun identityPublicKey(): java.security.PublicKey {
+        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        return ks.getCertificate(IDENTITY_KEY_ALIAS)?.publicKey
+            ?: throw IllegalStateException("Identity keypair not generated")
+    }
+
+    /**
+     * Sign data with the long-term identity key (used by Partner Connect pairing
+     * transcripts). The private key never leaves the Android Keystore.
+     */
+    fun signWithIdentity(data: ByteArray): ByteArray {
+        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        val entry = ks.getEntry(IDENTITY_KEY_ALIAS, null) as? KeyStore.PrivateKeyEntry
+            ?: throw IllegalStateException("Identity keypair not generated")
+        val sig = Signature.getInstance("SHA256withECDSA")
+        sig.initSign(entry.privateKey)
+        sig.update(data)
+        return sig.sign()
+    }
+
+    fun verifyWithIdentity(data: ByteArray, signature: ByteArray): Boolean {
+        return try {
+            val sig = Signature.getInstance("SHA256withECDSA")
+            sig.initVerify(identityPublicKey())
+            sig.update(data)
+            sig.verify(signature)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     fun startEphemeralExchange(): String {
         val kpg = KeyPairGenerator.getInstance(ALGORITHM_EC)
         kpg.initialize(ECGenParameterSpec(CURVE), SecureRandom())

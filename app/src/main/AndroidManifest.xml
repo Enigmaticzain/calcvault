@@ -199,5 +199,26 @@
         <activity android:name=".house.DualCompanionHouseActivity" android:exported="false" android:screenOrientation="portrait" />
         <service android:name=".sync.MultiDeviceSyncService" android:exported="false" />
         <activity android:name=".ui.chat.CharacterChatActivityTemplate" android:exported="false" android:screenOrientation="portrait" />
+
+        <!-- Partner Connect (mutual understanding & assistance) -->
+        <activity android:name=".partnerconnect.ui.PartnerConnectActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".partnerconnect.ui.PartnerPairingActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".partnerconnect.ui.SharedMomentsActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".partnerconnect.ui.LiveAssistanceActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".partnerconnect.ui.SecurityCenterActivity" android:exported="false" android:screenOrientation="portrait" />
+
+        <!-- Permitted remote assistance (explicit user activation; see ADR-001.5) -->
+        <service
+            android:name=".partnerconnect.security.PartnerAssistAccessibilityService"
+            android:exported="false"
+            android:label="Partner Assist"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/partner_assist_accessibility_service" />
+        </service>
     </application>
 </manifest>

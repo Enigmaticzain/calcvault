@@ -3,6 +3,9 @@
     <!-- App name shown to OS (disguise) -->
     <string name="app_name">Calculator</string>
 
+    <!-- Partner Connect remote assistance -->
+    <string name="partner_assist_description">Lets your trusted partner help you navigate or type on this phone during an explicitly approved Partner Connect session. Input stays disarmed until you arm it, never works on the lock screen, and every action is recorded in your security audit ledger.</string>
+
     <!-- Calculator UI -->
     <string name="btn_clear">AC</string>
     <string name="btn_plus_minus">+/-</string>
