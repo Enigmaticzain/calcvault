@@ -1,12 +1,12 @@
 'use strict';
 
-const dgram = require('dgram');
-const WebSocket = require('ws');
+import dgram from 'node:dgram';
+import WebSocket, { WebSocketServer } from 'ws';
 
-const {
+import {
   canonicalRequest,
   normalizeDeviceId,
-} = require('./wrapper-utils');
+} from './wrapper-utils.js';
 
 const WS_PORT = Number(process.env.WS_PORT || 8082);
 const UDP_PORT = Number(process.env.UDP_PORT || 8083);
@@ -301,7 +301,7 @@ function startServer(options = {}) {
   const udpPort = Number(options.udpPort ?? process.env.UDP_PORT ?? UDP_PORT);
 
   const udpServer = dgram.createSocket('udp4');
-  const wss = new WebSocket.Server({ port: wsPort });
+  const wss = new WebSocketServer({ port: wsPort });
 
   function terminateClients() {
     for (const client of wss.clients) {
@@ -415,8 +415,8 @@ function startServer(options = {}) {
   };
 }
 
-module.exports = { startServer };
+export { startServer };
 
-if (require.main === module) {
+if (import.meta.url === `file://${process.argv[1]}`) {
   startServer();
 }

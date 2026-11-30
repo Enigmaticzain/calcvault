@@ -1,3 +1,4 @@
-'use strict';
+import server from './signaling-server/server.js';
 
-module.exports = require('./signaling-server/server');
+export default server;
+export const { DEFAULTS, createUnifiedServer, createHttpHandler, startServer } = server;

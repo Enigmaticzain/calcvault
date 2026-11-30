@@ -15,6 +15,10 @@ import com.calcvault.emotional.ThemeEngine
 import com.calcvault.emotional.themes.ThemeApplicator
 import com.calcvault.messaging.AppendOnlyMessageDB
 import com.calcvault.network.NetworkMessageEngine
+import com.calcvault.network.transport.PeerSession
+import com.calcvault.network.transport.PeerVerification
+import com.calcvault.network.transport.SessionBootstrap
+import com.calcvault.network.transport.TransportSessionFactory
 import com.calcvault.storage.USBStorageEngine
 import com.calcvault.ui.ambient.AmbientAnimationView
 import com.calcvault.ui.calculator.CalculatorActivity
@@ -35,6 +39,11 @@ import com.calcvault.ui.vault.VaultFilesActivity
 import com.calcvault.watchtogether.WatchTogetherActivity
 import com.calcvault.house.DualCompanionHouseActivity
 import com.calcvault.utils.SessionManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class MainVaultActivity : AppCompatActivity() {
 
@@ -42,8 +51,14 @@ class MainVaultActivity : AppCompatActivity() {
     private lateinit var animEngine: EmotionalAnimationEngine
     private lateinit var messageDB: AppendOnlyMessageDB
     private lateinit var networkEngine: NetworkMessageEngine
+
+    /** Lives as long as the activity; cancelled in [onDestroy]. */
+    private val transportScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var rootLayout: FrameLayout? = null
     private var partnerUserId: String = "sanu"
+    private var peerSession: PeerSession? = null
+    private var sessionBootstrap: SessionBootstrap? = null
+    private var sasPromptShown = false
 
     companion object {
         private const val DEFAULT_SIGNALING = "https://calcvault-signal.onrender.com"
@@ -73,6 +88,13 @@ class MainVaultActivity : AppCompatActivity() {
         )
         networkEngine.onControlSignalReceived = { signal ->
             runOnUiThread {
+                val type = signal.optString("type")
+                // Session handshake frames belong to the transport layer; they are
+                // never routed to the call/listen launchers.
+                if (SessionBootstrap.isTransportSignal(type)) {
+                    sessionBootstrap?.handle(type, signal)
+                    return@runOnUiThread
+                }
                 val handledCall = IncomingCallLauncher.launchIfNeeded(
                     this,
                     signal,
@@ -87,6 +109,72 @@ class MainVaultActivity : AppCompatActivity() {
                 }
             }
         }
+
+        startTransportSession()
+    }
+
+    /**
+     * Establishes the authenticated transport session (X25519 handshake + SAS
+     * pinning) over the signaling channel. Until the user confirms the six-digit
+     * code, chat/files/sync refuse to send rather than trusting the relay.
+     */
+    private fun startTransportSession() {
+        val session = TransportSessionFactory.current(this) ?: return
+        peerSession = session
+        // Already pinned from a previous session; nothing to confirm.
+        if (session.sasCode != null && session.verification() is PeerVerification.Verified) return
+        val bootstrap = SessionBootstrap(
+            session = session,
+            // `sendControlSignal` is suspending; the bootstrap contract is
+            // fire-and-forget with an optimistic result. A failed send surfaces
+            // as a missing handshake reply, which the user sees as "no code".
+            sendSignal = { type, payload ->
+                transportScope.launch { networkEngine.sendControlSignal(type, payload) }
+                true
+            },
+            onSasAvailable = { code -> runOnUiThread { showSasConfirmation(code) } }
+        )
+        sessionBootstrap = bootstrap
+        // Only the lower device id initiates, so both sides never start at once.
+        val localId = SessionManager.localDeviceId.ifBlank { SessionManager.localUserId }
+        if (localId < partnerUserId) {
+            bootstrap.startAsInitiator()
+        }
+    }
+
+    private fun showSasConfirmation(code: String) {
+        val bootstrap = sessionBootstrap ?: return
+        if (sasPromptShown || !bootstrap.awaitingLocalConfirmation()) return
+        sasPromptShown = true
+        AlertDialog.Builder(this)
+            .setTitle("Verify your partner")
+            .setMessage(
+                "Ask your partner to read their code aloud.\n\n" +
+                    "    $code\n\n" +
+                    "Only continue if both screens show the same code. If they differ, " +
+                    "someone may be intercepting your connection — tap Cancel."
+            )
+            .setPositiveButton("Codes match") { _, _ ->
+                val confirmed = bootstrap.confirmSas()
+                Toast.makeText(
+                    this,
+                    if (confirmed) "Device verified" else "Verification failed",
+                    Toast.LENGTH_SHORT
+                ).show()
+                if (confirmed) sasPromptShown = false
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                // Declining clears the key so nothing can be sent to an unverified peer.
+                peerSession?.close()
+                sasPromptShown = false
+                Toast.makeText(
+                    this,
+                    "Not verified. Messaging stays disabled until you pair again.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            .setCancelable(false)
+            .show()
     }
 
     private fun refreshUI() {
@@ -356,6 +444,10 @@ class MainVaultActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        transportScope.cancel()
+        peerSession?.close()
+        peerSession = null
+        sessionBootstrap = null
         networkEngine.disconnect()
         ThemeApplicator.detach(this)
     }

@@ -12,8 +12,10 @@ object IncomingCallLauncher {
         if (signal.optString("type") != "call_offer") return false
 
         val callId = signal.optString("callId")
+        // callerIp is optional legacy metadata: calls negotiate over WebRTC and
+        // never need the peer's raw address anymore.
         val callerIp = signal.optString("callerIp")
-        if (callId.isBlank() || callerIp.isBlank() || callId == lastLaunchedCallId) {
+        if (callId.isBlank() || callId == lastLaunchedCallId) {
             return false
         }
 

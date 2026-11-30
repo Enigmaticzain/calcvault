@@ -20,6 +20,8 @@ import com.calcvault.emotional.ThemeEngine
 import com.calcvault.emotional.themes.ThemeApplicator
 import com.calcvault.messaging.AppendOnlyMessageDB
 import com.calcvault.network.NetworkMessageEngine
+import com.calcvault.network.transport.PeerSession
+import com.calcvault.network.transport.TransportSessionFactory
 import com.calcvault.storage.USBStorageEngine
 import com.calcvault.utils.SessionManager
 import kotlinx.coroutines.*
@@ -35,6 +37,7 @@ class CallActivity : AppCompatActivity() {
     private lateinit var binding: ActivityCallBinding
     private lateinit var callEngine: CallEngine
     private lateinit var networkEngine: NetworkMessageEngine
+    private var peerSession: PeerSession? = null
     private lateinit var storageEngine: USBStorageEngine
     private lateinit var messageDB: AppendOnlyMessageDB
     private lateinit var themeEngine: ThemeEngine
@@ -74,6 +77,32 @@ class CallActivity : AppCompatActivity() {
         )
         callEngine = CallEngine(this, storageEngine, messageDB)
         callEngine.attachSignaling(networkEngine)
+
+        // Attach the encrypted transport BEFORE any call action. Without this the
+        // engine refuses to start rather than using the legacy plaintext socket.
+        peerSession = TransportSessionFactory.current(this)
+        val session = peerSession
+        if (session == null) {
+            Toast.makeText(
+                this,
+                "No paired peer yet. Pair with your partner before calling.",
+                Toast.LENGTH_LONG
+            ).show()
+            finish()
+            return
+        }
+        callEngine.attachTransport(session, TransportSessionFactory.iceConfig(this))
+        // Media frames on the LAN fallback share the session keys once a
+        // handshake completes; until then the socket path fails closed.
+        //
+        // Chain instead of assigning: the factory already installed a callback
+        // that pushes the key into E2EKeyManager, and replacing it here would
+        // silently un-wire media/storage encryption.
+        val previousOnEstablished = session.onSessionEstablished
+        session.onSessionEstablished = { handshake ->
+            previousOnEstablished?.invoke(handshake)
+            callEngine.installMediaFrameCipher(handshake.sessionKey)
+        }
         themeEngine = ThemeEngine(this)
         animEngine = EmotionalAnimationEngine(this, binding.root)
 
@@ -265,6 +294,13 @@ class CallActivity : AppCompatActivity() {
     private fun handleControlSignal(json: JSONObject) {
         val from = json.optString("from").ifBlank { partnerUserId }
         if (from != partnerUserId) return
+
+        // WebRTC negotiation frames are handled inside CallEngine, which owns the
+        // media coordinator.
+        if (json.optString("type").startsWith("call_webrtc_")) {
+            callEngine.handleSignaling(json)
+            return
+        }
 
         when (json.optString("type")) {
             "call_accept" -> callEngine.onRemoteCallAccepted(json.optString("callId"))

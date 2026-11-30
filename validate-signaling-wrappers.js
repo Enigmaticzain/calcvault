@@ -1,12 +1,14 @@
 'use strict';
 
-const dgram = require('dgram');
-const WebSocket = require('ws');
+import dgram from 'node:dgram';
+import WebSocket from 'ws';
 
-const { createUnifiedServer, attachPairingWebSocket } = require('./signaling-server/server');
-const signalingWrapper = require('./signaling-server');
-const discoveryWrapper = require('./discovery-server');
-const relayWrapper = require('./relay-server');
+import server from './signaling-server/server.js';
+import * as signalingWrapper from './signaling-server.js';
+import * as discoveryWrapper from './discovery-server.js';
+import * as relayWrapper from './relay-server.js';
+
+const { createUnifiedServer, attachPairingWebSocket } = server;
 
 const verbose = process.env.DEBUG_VALIDATE_WRAPPERS === '1';
 

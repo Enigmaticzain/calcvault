@@ -255,10 +255,23 @@ class AppendOnlyMessageDB(private val engine: USBStorageEngine? = null, private 
     fun getLatestMood(userId: String): String? =
         StorageManager.read("mood/$userId")?.let { String(it) }
 
+    /**
+     * Persists a message record.
+     *
+     * When a ratchet exists, encryption is mandatory: a failure aborts the write
+     * and is reported, because silently storing plaintext on an encrypted store
+     * is the exact downgrade this class used to allow.
+     */
     suspend fun persist(record: MessageRecord) {
         val json = record.toJson().toByteArray()
+        val ratchet = ratchet
         val payload = if (ratchet != null) {
-            try { ratchet.encrypt(json).toBytes() } catch (e: Exception) { json }
+            try {
+                ratchet.encrypt(json).toBytes()
+            } catch (error: Exception) {
+                onPersistError?.invoke("Message not saved: encryption failed (${error.message})")
+                return
+            }
         } else {
             json
         }
@@ -268,19 +281,25 @@ class AppendOnlyMessageDB(private val engine: USBStorageEngine? = null, private 
         }
     }
 
+    /** Reported to the UI when a record could not be stored securely. */
+    var onPersistError: ((String) -> Unit)? = null
+
     private fun readRecord(key: String): MessageRecord? {
         val raw = StorageManager.read(key) ?: return null
-        return try {
-            val ratchetMsg = com.calcvault.crypto.ratchet.RatchetMessage.fromBytes(raw)
-            val plain = if (ratchetMsg != null && ratchet != null) {
-                ratchet.decrypt(ratchetMsg) ?: raw
-            } else {
-                raw
-            }
-            MessageRecord.fromJson(String(plain))
-        } catch (e: Exception) {
-            try { MessageRecord.fromJson(String(raw)) } catch (e2: Exception) { null }
+        val ratchet = ratchet
+        val ratchetMsg = com.calcvault.crypto.ratchet.RatchetMessage.fromBytes(raw)
+        // Records written while a ratchet was active must decrypt; a failure is a
+        // real error (tampering or lost key) and must not be parsed as plaintext.
+        if (ratchet != null && ratchetMsg != null) {
+            val plain = try {
+                ratchet.decrypt(ratchetMsg)
+            } catch (_: Exception) {
+                null
+            } ?: return null
+            return runCatching { MessageRecord.fromJson(String(plain)) }.getOrNull()
         }
+        // Legacy records written before the ratchet existed stay readable.
+        return runCatching { MessageRecord.fromJson(String(raw)) }.getOrNull()
     }
 
     private fun build(

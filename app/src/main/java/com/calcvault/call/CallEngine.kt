@@ -4,6 +4,10 @@ import android.content.Context
 import com.calcvault.messaging.AppendOnlyMessageDB
 import com.calcvault.messaging.CallLogRecord
 import com.calcvault.network.NetworkMessageEngine
+import com.calcvault.network.transport.Feature
+import com.calcvault.network.transport.IceServerConfig
+import com.calcvault.network.transport.PeerSession
+import com.calcvault.network.transport.TransportErrorCodes
 import com.calcvault.storage.USBStorageEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +86,15 @@ class CallEngine(
     }
 
     private var signalingEngine: NetworkMessageEngine? = null
+
+    /**
+     * Encrypted peer session. When wired, calls negotiate WebRTC first and use
+     * the raw TCP socket only as the same-LAN fallback.
+     */
+    private var peerSession: PeerSession? = null
+    private var mediaCoordinator: CallTransportCoordinator? = null
+    private var iceConfig: IceServerConfig = IceServerConfig()
+
     private var recordingJob: Job? = null
     private var timeoutJob: Job? = null
     private val recordingBuffer = mutableListOf<ByteArray>()
@@ -97,6 +110,47 @@ class CallEngine(
     fun attachSignaling(engine: NetworkMessageEngine) {
         signalingEngine = engine
     }
+
+    /**
+     * Wires the encrypted transport. Must be called for WebRTC calls; without it
+     * [startCall] refuses rather than silently using the legacy plaintext socket.
+     */
+    fun attachTransport(session: PeerSession, ice: IceServerConfig) {
+        peerSession = session
+        iceConfig = ice
+    }
+
+    val hasEncryptedTransport: Boolean
+        get() = peerSession != null
+
+    /**
+     * Routes socket-media frames through the authenticated transport session key
+     * (XChaCha/GCM envelope) instead of the legacy manager, which had no fallback
+     * guarantee. The key is the same one the relay envelopes use.
+     */
+    fun installMediaFrameCipher(sessionKey: ByteArray) {
+        val envelopeKey = sessionKey.copyOf(32)
+        // One cipher per call: the replay guard is stateful, so a shared instance
+        // would reject the peer's frames.
+        val inboundCipher = com.calcvault.network.transport.EnvelopeCipher(envelopeKey)
+        val outboundCipher = com.calcvault.network.transport.EnvelopeCipher(envelopeKey)
+        val sequence = java.util.concurrent.atomic.AtomicLong(0)
+        socketEngine.installFrameCipher(object : SocketCallEngine.FrameCipher {
+            override fun encrypt(plaintext: ByteArray): ByteArray {
+                val current = sequence.getAndIncrement()
+                return outboundCipher.seal(plaintext, "media-$current", 7, current).toBytes()
+            }
+
+            override fun decrypt(blob: ByteArray): ByteArray {
+                val envelope = com.calcvault.network.transport.SecureEnvelope.fromBytes(blob)
+                    ?: throw IllegalStateException("malformed media frame")
+                return inboundCipher.open(envelope)
+            }
+        })
+    }
+
+    /** Entry point for WebRTC negotiation frames forwarded by the UI. */
+    fun handleSignaling(json: JSONObject) = handleIncomingSignal(json)
 
     fun attachSignalHandler() {
         signalingEngine?.onControlSignalReceived = { json ->
@@ -116,15 +170,25 @@ class CallEngine(
             return
         }
 
-        val callId = socketEngine.startCall()
+        val session = peerSession
+        if (session == null) {
+            onCallError?.invoke("Encrypted transport unavailable — open Settings and pair again")
+            return
+        }
+        // Refusals come from the transport policy, not from ad-hoc checks: under
+        // Tor, or with no direct path and TURN required, this returns a code.
+        session.precondition(Feature.CALLS)?.let { code ->
+            onCallError?.invoke(callErrorText(code))
+            return
+        }
+
         val call = ActiveCall(
-            callId = callId.ifBlank { UUID.randomUUID().toString() },
+            callId = UUID.randomUUID().toString(),
             type = type,
             localUser = localUser,
             remoteUser = remoteUser,
             startTime = System.currentTimeMillis(),
             state = CallState.IDLE,
-            signalingAddress = socketEngine.getLocalIp(),
             isInitiator = true
         )
         currentCall = call
@@ -136,19 +200,95 @@ class CallEngine(
                 JSONObject().apply {
                     put("callId", call.callId)
                     put("callType", call.type.name)
-                    put("callerIp", call.signalingAddress)
-                    put("callPort", SocketCallEngine.callPort())
                 }
             )
-            if (sent) {
-                updateCallState(call, CallState.OUTGOING_RINGING, "Waiting for peer acceptance")
-                startTimeout(OFFER_TIMEOUT_MS, "NO_ANSWER")
-            } else {
+            if (!sent) {
                 onCallError?.invoke("Unable to notify partner")
-                callScope.launch {
-                    endCallInternal(call, "FAILED", notifyRemote = false, stopSocket = true)
+                endCallInternal(call, "FAILED", notifyRemote = false, stopSocket = false)
+                return@launch
+            }
+            updateCallState(call, CallState.OUTGOING_RINGING, "Waiting for peer acceptance")
+            startTimeout(OFFER_TIMEOUT_MS, "NO_ANSWER")
+        }
+    }
+
+    /** Human-readable text for a transport refusal code. */
+    private fun callErrorText(code: String): String = when (code) {
+        TransportErrorCodes.TOR_UNSUPPORTED_FEATURE ->
+            "Calls are not available in Tor-only mode (WebRTC would leak your IP)."
+        TransportErrorCodes.TURN_NOT_CONFIGURED ->
+            "No direct path and TURN is not configured. Set TURN servers in Settings."
+        TransportErrorCodes.PEER_NOT_VERIFIED ->
+            "Confirm the 6-digit pairing code on both devices before calling."
+        TransportErrorCodes.IDENTITY_CHANGED ->
+            "Partner identity changed. Re-pair before calling."
+        TransportErrorCodes.NO_SESSION -> "No encrypted session with your partner yet."
+        else -> "Cannot start the call ($code)."
+    }
+
+    /**
+     * Initiator after the peer accepts: negotiate WebRTC. Falls back to the
+     * same-LAN socket only if ICE genuinely fails.
+     */
+    private fun beginMediaNegotiation(call: ActiveCall) {
+        val session = peerSession ?: run {
+            onCallError?.invoke("Encrypted transport unavailable")
+            callScope.launch { endCallInternal(call, "FAILED", notifyRemote = false, stopSocket = false) }
+            return
+        }
+        val coordinator = CallTransportCoordinator(
+            context = context,
+            session = session,
+            iceConfig = iceConfig,
+            lanFallback = null,
+            scope = callScope
+        )
+        mediaCoordinator = coordinator
+        coordinator.onLocalSdp = { kind, sdp -> sendSdpSignal(call, kind, sdp) }
+        coordinator.onLocalIceCandidate = { candidate, mid, index ->
+            sendIceSignal(call, candidate, mid, index)
+        }
+
+        callScope.launch {
+            when (val result = coordinator.startMediaSession()) {
+                is CallTransportCoordinator.Result.Ready -> {
+                    if (result.path.kind == com.calcvault.network.transport.TransportKind.DIRECT_WEBRTC) {
+                        updateCallState(call, CallState.ACTIVE, "WebRTC connected (encrypted)")
+                    } else {
+                        updateCallState(call, CallState.ACTIVE, "Direct LAN connected (encrypted)")
+                    }
+                }
+                is CallTransportCoordinator.Result.Failed -> {
+                    onCallError?.invoke(callErrorText(result.code))
+                    endCallInternal(call, "FAILED", notifyRemote = true, stopSocket = false)
                 }
             }
+        }
+    }
+
+    private fun sendSdpSignal(call: ActiveCall, kind: String, sdp: String) {
+        callScope.launch {
+            signalingEngine?.sendControlSignal(
+                if (kind == "offer") "call_webrtc_offer" else "call_webrtc_answer",
+                JSONObject().apply {
+                    put("callId", call.callId)
+                    put("sdp", sdp)
+                }
+            )
+        }
+    }
+
+    private fun sendIceSignal(call: ActiveCall, candidate: String, sdpMid: String, sdpMLineIndex: Int) {
+        callScope.launch {
+            signalingEngine?.sendControlSignal(
+                "call_webrtc_ice",
+                JSONObject().apply {
+                    put("callId", call.callId)
+                    put("candidate", candidate)
+                    put("sdpMid", sdpMid)
+                    put("sdpMLineIndex", sdpMLineIndex)
+                }
+            )
         }
     }
 
@@ -158,9 +298,15 @@ class CallEngine(
             onCallError?.invoke("Call is not in ringing state")
             return
         }
-        if (call.signalingAddress.isBlank() || call.signalingAddress == "unknown") {
-            onCallError?.invoke("Partner address unavailable")
-            callScope.launch { endCallInternal(call, "FAILED", notifyRemote = false, stopSocket = true) }
+        if (peerSession?.precondition(Feature.CALLS) != null) {
+            onCallError?.invoke(callErrorText(peerSession?.precondition(Feature.CALLS)!!))
+            callScope.launch { endCallInternal(call, "FAILED", notifyRemote = false, stopSocket = false) }
+            return
+        }
+
+        if (peerSession == null) {
+            onCallError?.invoke("Encrypted transport unavailable — cannot answer safely")
+            callScope.launch { endCallInternal(call, "FAILED", notifyRemote = false, stopSocket = false) }
             return
         }
 
@@ -173,9 +319,9 @@ class CallEngine(
                 }
             ) ?: false
             if (accepted) {
-                updateCallState(call, CallState.CONNECTING, "Establishing connection")
-                startTimeout(CONNECT_TIMEOUT_MS, "CONNECTION_TIMEOUT")
-                socketEngine.answerCall(call.signalingAddress)
+                // The offer SDP arrives in its own signal; negotiation starts then.
+                updateCallState(call, CallState.CONNECTING, "Negotiating WebRTC")
+                startTimeout(OFFER_TIMEOUT_MS + CONNECT_TIMEOUT_MS, "CONNECTION_TIMEOUT")
             } else {
                 onCallError?.invoke("Unable to accept call")
                 endCallInternal(call, "FAILED", notifyRemote = false, stopSocket = true)
@@ -209,6 +355,9 @@ class CallEngine(
 
     private fun handleIncomingSignal(json: JSONObject) {
         when (json.optString("type")) {
+            "call_webrtc_offer" -> handleIncomingWebRtcOffer(json)
+            "call_webrtc_answer" -> handleIncomingWebRtcAnswer(json)
+            "call_webrtc_ice" -> handleIncomingWebRtcIce(json)
             "call_offer" -> {
                 if (currentCall == null) {
                     val callId = json.optString("callId", UUID.randomUUID().toString())
@@ -224,14 +373,80 @@ class CallEngine(
         }
     }
 
+    private fun handleIncomingWebRtcOffer(json: JSONObject) {
+        val call = currentCall ?: return
+        if (json.optString("callId").isNotBlank() && json.optString("callId") != call.callId) return
+        if (call.isInitiator) return
+
+        val sdp = json.optString("sdp")
+        if (sdp.isBlank()) {
+            onCallError?.invoke("Empty WebRTC offer")
+            return
+        }
+        negotiateAsResponder(call, sdp)
+    }
+
+    private fun negotiateAsResponder(call: ActiveCall, offerSdp: String) {
+        val session = peerSession ?: run {
+            onCallError?.invoke("Encrypted transport unavailable")
+            callScope.launch { endCallInternal(call, "FAILED", notifyRemote = false, stopSocket = false) }
+            return
+        }
+        val coordinator = CallTransportCoordinator(
+            context = context,
+            session = session,
+            iceConfig = iceConfig,
+            lanFallback = null,
+            scope = callScope
+        )
+        mediaCoordinator = coordinator
+        coordinator.onLocalSdp = { kind, sdp -> sendSdpSignal(call, kind, sdp) }
+        coordinator.onLocalIceCandidate = { candidate, mid, index ->
+            sendIceSignal(call, candidate, mid, index)
+        }
+
+        callScope.launch {
+            when (val result = coordinator.acceptMediaSession(offerSdp)) {
+                is CallTransportCoordinator.Result.Ready -> {
+                    updateCallState(call, CallState.ACTIVE, "WebRTC connected (encrypted)")
+                }
+                is CallTransportCoordinator.Result.Failed -> {
+                    onCallError?.invoke(callErrorText(result.code))
+                    endCallInternal(call, "FAILED", notifyRemote = true, stopSocket = false)
+                }
+            }
+        }
+    }
+
+    private fun handleIncomingWebRtcAnswer(json: JSONObject) {
+        val call = currentCall ?: return
+        if (json.optString("callId").isNotBlank() && json.optString("callId") != call.callId) return
+        val sdp = json.optString("sdp")
+        if (sdp.isBlank()) return
+        mediaCoordinator?.onRemoteAnswer(sdp)
+    }
+
+    private fun handleIncomingWebRtcIce(json: JSONObject) {
+        val call = currentCall ?: return
+        if (json.optString("callId").isNotBlank() && json.optString("callId") != call.callId) return
+        val candidate = json.optString("candidate")
+        if (candidate.isBlank()) return
+        mediaCoordinator?.onRemoteCandidate(
+            candidate,
+            json.optString("sdpMid"),
+            json.optInt("sdpMLineIndex", 0)
+        )
+    }
+
     fun onRemoteCallAccepted(callId: String?) {
         val call = currentCall ?: return
         if (callId != null && callId.isNotBlank() && call.callId != callId) return
         if (call.state != CallState.OUTGOING_RINGING) return
 
         timeoutJob?.cancel()
-        updateCallState(call, CallState.CONNECTING, "Peer accepted, establishing connection")
+        updateCallState(call, CallState.CONNECTING, "Peer accepted, negotiating WebRTC")
         startTimeout(CONNECT_TIMEOUT_MS, "CONNECTION_TIMEOUT")
+        beginMediaNegotiation(call)
     }
 
     fun onRemoteCallRejected(callId: String?, reason: String = "DECLINED") {
@@ -369,6 +584,11 @@ class CallEngine(
      *
      * CRITICAL: ACTIVE state only set when socket reports CONNECTED.
      */
+    private fun closeMediaCoordinator() {
+        runCatching { mediaCoordinator?.close() }
+        mediaCoordinator = null
+    }
+
     private fun handleSocketConnectionState(state: SocketCallEngine.ConnectionState) {
         val call = currentCall ?: return
 
@@ -435,6 +655,7 @@ class CallEngine(
         if (currentCall?.callId != call.callId || isEnding) return
         isEnding = true
         timeoutJob?.cancel()
+        closeMediaCoordinator()
 
         activeEndReason = reason
         val isFailure = reason in listOf("FAILED", "NO_ANSWER", "CONNECTION_TIMEOUT", "DECLINED")

@@ -707,9 +707,13 @@ class ListenTogetherActivity : AppCompatActivity() {
         val from = signal.optString("from").ifBlank { partnerUserId }
         if (from != partnerUserId) return
 
+        // Only authenticated, decryptable payloads are accepted. No plaintext
+        // passthrough: an unverifiable signal is dropped and reported.
         val payload = ListenTogetherCrypto.unwrap(signal.optJSONObject("payload"))
-            ?: signal.optJSONObject("payload")
-            ?: JSONObject()
+        if (payload == null) {
+            toast("Dropped a Listen Together signal that failed authentication")
+            return
+        }
 
         when (type) {
             SIG_INVITE -> handleIncomingInvitePayload(payload)
@@ -1356,7 +1360,14 @@ class ListenTogetherActivity : AppCompatActivity() {
     }
 
     private suspend fun sendSignal(type: String, payload: JSONObject): Boolean {
-        val wrapped = ListenTogetherCrypto.wrap(payload)
+        // Wrapping fails closed when no session key exists; surface that instead
+        // of sending an unreadable or plaintext signal.
+        val wrapped = try {
+            ListenTogetherCrypto.wrap(payload)
+        } catch (error: Exception) {
+            toast("Listen Together is not connected securely yet (${error.message})")
+            return false
+        }
         val extras = JSONObject().apply {
             put("payload", wrapped)
             payload.optString("sessionId").takeIf { it.isNotBlank() }?.let {

@@ -1,6 +1,6 @@
 'use strict';
 
-const { startCompatibilityProxy } = require('./wrapper-utils');
+import { startCompatibilityProxy } from './wrapper-utils.js';
 
 function startServer(options = {}) {
   const runtime = startCompatibilityProxy({
@@ -20,8 +20,8 @@ function startServer(options = {}) {
   return runtime;
 }
 
-module.exports = { startServer };
+export { startServer };
 
-if (require.main === module) {
+if (import.meta.url === `file://${process.argv[1]}`) {
   startServer();
 }

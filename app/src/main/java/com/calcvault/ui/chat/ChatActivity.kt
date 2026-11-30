@@ -847,14 +847,41 @@ class ChatActivity : AppCompatActivity() {
     }
 
     private fun sendMediaMessage(label: String, type: Int, uri: Uri, mimeType: String, isSnap: Boolean = false) {
-        val mediaExtra = org.json.JSONObject().apply {
-            put("ref", uri.toString())
-            put("name", label)
-            put("mime", mimeType)
-            if (isSnap) put("isSnap", true)
-        }.toString()
-
         lifecycleScope.launch(Dispatchers.IO) {
+            // The recipient stores whatever bytes arrive as the media file, so the
+            // actual content must be sent — a `content://` URI string is meaningless
+            // on the partner's device.
+            val mediaBytes = try {
+                contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not read media for sending: ${error.message}")
+                null
+            }
+
+            if (mediaBytes == null || mediaBytes.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(this@ChatActivity, "Could not read $label", Toast.LENGTH_SHORT).show()
+                }
+                return@launch
+            }
+
+            // Keep a local copy so the chat bubble still works after the URI grant
+            // expires, and so the stored reference matches what was sent.
+            val localRef = runCatching {
+                mediaManager.storeMedia(
+                    rawBytes = mediaBytes,
+                    type = mediaTypeFor(type),
+                    mimeType = mimeType
+                )
+            }.getOrNull()
+
+            val mediaExtra = org.json.JSONObject().apply {
+                put("ref", localRef?.mediaId?.toString() ?: uri.toString())
+                put("name", label)
+                put("mime", mimeType)
+                if (isSnap) put("isSnap", true)
+            }.toString()
+
             val message = MessageRecord(
                 id = System.currentTimeMillis(),
                 type = type,
@@ -868,18 +895,29 @@ class ChatActivity : AppCompatActivity() {
             )
 
             messageDB.saveMessage(message)
-            networkEngine.sendEncryptedPayload(
+            val sent = networkEngine.sendEncryptedPayload(
                 id = message.id,
-                data = uri.toString().toByteArray(Charsets.UTF_8),
+                data = mediaBytes,
                 type = type
             )
 
             withContext(Dispatchers.Main) {
                 messageAdapter.addMessage(message)
                 messageRecyclerView.scrollToPosition((messageAdapter.itemCount - 1).coerceAtLeast(0))
-                Toast.makeText(this@ChatActivity, "$label sent!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this@ChatActivity,
+                    if (sent) "$label sent!" else "$label saved but not sent — check connection",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
+    }
+
+    private fun mediaTypeFor(type: Int): MediaChunkManager.MediaType = when (type) {
+        AppendOnlyMessageDB.MSG_IMAGE -> MediaChunkManager.MediaType.IMAGE
+        AppendOnlyMessageDB.MSG_VIDEO -> MediaChunkManager.MediaType.VIDEO
+        AppendOnlyMessageDB.MSG_AUDIO -> MediaChunkManager.MediaType.AUDIO
+        else -> MediaChunkManager.MediaType.FILE
     }
 
     private fun sendVoiceMessage(voiceUri: Uri, duration: String) {

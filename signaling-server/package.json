@@ -1,12 +1,14 @@
 {
   "name": "calcvault-signaling",
   "version": "1.0.0",
-  "description": "Minimal WebRTC signaling server for CalcVault",
+  "description": "CalcVault signaling + authenticated blind relay",
   "main": "server.js",
+  "type": "commonjs",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "validate:wrappers": "node ../validate-signaling-wrappers.js"
+    "validate:wrappers": "node ../validate-signaling-wrappers.js",
+    "test": "node --test tests/*.test.js"
   },
   "engines": {
     "node": ">=18.0.0"

@@ -12,7 +12,8 @@ object IncomingListenLauncher {
     fun launchIfNeeded(activity: Activity, signal: JSONObject, fallbackRemoteUser: String): Boolean {
         if (signal.optString("type") != "listen_invite") return false
 
-        val payload = ListenTogetherCrypto.unwrap(signal.optJSONObject("payload")) ?: JSONObject()
+        // Unauthenticated invites are ignored rather than opened with empty state.
+        val payload = ListenTogetherCrypto.unwrap(signal.optJSONObject("payload")) ?: return false
         val sessionId = signal.optString("sessionId").ifBlank { payload.optString("sessionId") }
         if (sessionId.isBlank() || sessionId == lastLaunchedSessionId) return false
 
