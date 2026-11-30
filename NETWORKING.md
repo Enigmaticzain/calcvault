@@ -124,12 +124,23 @@ Run locally:
 # Kotlin transport tests (Gradle)
 ./gradlew :app:testDebugUnitTest --tests 'com.calcvault.network.transport.*'
 
-# Signaling + relay service
+# Signaling + relay service (8 tests, boots the real HTTP/WS server)
 cd signaling-server && npm install && npm test
 
-# Legacy wrapper compatibility contract
-npm install && node validate-signaling-wrappers.js
+# Legacy wrapper compatibility contract (needs the root dev dependency, `ws`)
+npm install
+node validate-signaling-wrappers.js
 ```
+
+If Gradle cannot reach `services.gradle.org`, the same 87 transport assertions run
+without an Android SDK:
+
+```bash
+COROUTINES_JAR=<kotlinx-coroutines-core-jvm.jar> scripts/run-transport-tests.sh
+```
+
+This only affects *running the tests locally* — it is not a replacement for the
+real Android build in CI.
 
 `app/src/test/java/com/calcvault/network/transport/` contains 77 tests:
 
