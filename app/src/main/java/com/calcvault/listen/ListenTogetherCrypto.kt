@@ -10,44 +10,42 @@ import org.json.JSONObject
  */
 object ListenTogetherCrypto {
 
+    /**
+     * Wraps control metadata for transport.
+     *
+     * Fails closed: when no session key exists this throws instead of emitting a
+     * plaintext container. (The previous version shipped the plaintext twice —
+     * once as `fallback`, once as an unencrypted `blob`.)
+     *
+     * @throws IllegalStateException when no session key is established.
+     */
+    @Throws(IllegalStateException::class)
     fun wrap(payload: JSONObject): JSONObject {
         val bytes = payload.toString().toByteArray(Charsets.UTF_8)
-        return try {
-            val encrypted = E2EKeyManager.getInstance().encrypt(bytes)
-            JSONObject().apply {
-                put("enc", true)
-                put("blob", Base64.encodeToString(encrypted, Base64.NO_WRAP))
-                put("fallback", Base64.encodeToString(bytes, Base64.NO_WRAP))
-            }
-        } catch (_: Exception) {
-            JSONObject().apply {
-                put("enc", false)
-                put("blob", Base64.encodeToString(bytes, Base64.NO_WRAP))
-            }
+        val encrypted = E2EKeyManager.getInstance().encrypt(bytes)
+        return JSONObject().apply {
+            put("enc", true)
+            put("blob", Base64.encodeToString(encrypted, Base64.NO_WRAP))
         }
     }
 
+    /**
+     * Unwraps control metadata. Anything that is not a decryptable container is
+     * rejected — there is no plaintext or `fallback` path, so a modified signal
+     * simply fails instead of being trustingly parsed.
+     */
     fun unwrap(container: JSONObject?): JSONObject? {
         if (container == null) return null
+        if (!container.optBoolean("enc", false)) return null
         val blob = container.optString("blob")
         if (blob.isBlank()) return null
 
         return try {
             val raw = Base64.decode(blob, Base64.DEFAULT)
-            val decoded = if (container.optBoolean("enc", false)) {
-                E2EKeyManager.getInstance().decrypt(raw)
-            } else {
-                raw
-            }
+            val decoded = E2EKeyManager.getInstance().decrypt(raw)
             JSONObject(decoded.toString(Charsets.UTF_8))
         } catch (_: Exception) {
-            val fallback = container.optString("fallback")
-            if (fallback.isBlank()) return null
-            return try {
-                JSONObject(Base64.decode(fallback, Base64.DEFAULT).toString(Charsets.UTF_8))
-            } catch (_: Exception) {
-                null
-            }
+            null
         }
     }
 }

@@ -87,6 +87,29 @@ class SocketCallEngine(private val context: Context) {
     // Guards against concurrent endCall() calls
     private val isEnding = AtomicBoolean(false)
 
+    /**
+     * Frame cipher for the socket media path. Defaults to the legacy
+     * E2EKeyManager only while a handshake exists; callers should install the
+     * transport session cipher via [installFrameCipher] so LAN media uses the
+     * same authenticated keys as everything else.
+     */
+    private var frameCipher: FrameCipher = E2EKeyManagerFrameCipher()
+
+    fun installFrameCipher(cipher: FrameCipher) {
+        frameCipher = cipher
+    }
+
+    /** Minimal seam so media frames can be sealed by the transport session. */
+    interface FrameCipher {
+        fun encrypt(plaintext: ByteArray): ByteArray
+        fun decrypt(blob: ByteArray): ByteArray
+    }
+
+    private class E2EKeyManagerFrameCipher : FrameCipher {
+        override fun encrypt(plaintext: ByteArray): ByteArray = E2EKeyManager.getInstance().encrypt(plaintext)
+        override fun decrypt(blob: ByteArray): ByteArray = E2EKeyManager.getInstance().decrypt(blob)
+    }
+
     private val bufSize: Int by lazy {
         val min = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_IN, AUDIO_FORMAT)
         if (min > 0) min * 2 else 3200 // fallback: 100ms @ 16kHz mono 16-bit
@@ -269,7 +292,14 @@ class SocketCallEngine(private val context: Context) {
                     val read = audioRecord?.read(buf, 0, bufSize) ?: break
                     if (read <= 0 || isMuted) continue
                     val payload = buf.copyOf(read)
-                    val frame = tryEncrypt(payload)
+                    // Fail closed: if the frame cannot be encrypted the call
+                    // drops instead of leaking audio in the clear.
+                    val frame = try {
+                        encryptFrame(payload)
+                    } catch (error: Exception) {
+                        failClosed("Audio encryption unavailable: ${error.message}")
+                        break
+                    }
                     onLocalAudioPacket?.invoke(frame.copyOf())
                     out.writeInt(frame.size)
                     out.write(frame)
@@ -289,7 +319,12 @@ class SocketCallEngine(private val context: Context) {
                     if (len <= 0 || len > MAX_FRAME_BYTES) break
                     val frame = ByteArray(len).also { inp.readFully(it) }
                     onRemoteAudioPacket?.invoke(frame.copyOf())
-                    val pcm = tryDecrypt(frame)
+                    val pcm = try {
+                        decryptFrame(frame)
+                    } catch (error: Exception) {
+                        failClosed("Received audio could not be verified: ${error.message}")
+                        break
+                    }
                     audioTrack?.write(pcm, 0, pcm.size)
                 }
             } catch (_: EOFException) {
@@ -310,13 +345,21 @@ class SocketCallEngine(private val context: Context) {
 
     // ── Encryption helpers ────────────────────────────────────────────────────
 
-    private fun tryEncrypt(data: ByteArray): ByteArray = try {
-        E2EKeyManager.getInstance().encrypt(data)
-    } catch (_: Exception) { data }
+    /**
+     * Encrypts one audio frame. There is deliberately no plaintext path: an
+     * encryption failure propagates so the caller ends the call.
+     */
+    private fun encryptFrame(data: ByteArray): ByteArray = frameCipher.encrypt(data)
 
-    private fun tryDecrypt(data: ByteArray): ByteArray = try {
-        E2EKeyManager.getInstance().decrypt(data)
-    } catch (_: Exception) { data }
+    /** Decrypts one audio frame; a failure means tampering or a wrong key. */
+    private fun decryptFrame(data: ByteArray): ByteArray = frameCipher.decrypt(data)
+
+    /** Ends the call and reports a real error; never continues insecurely. */
+    private fun failClosed(message: String) {
+        if (!isEnding.compareAndSet(false, true)) return
+        onError?.invoke(message)
+        scope.launch { cleanup(reason = message) }
+    }
 
     // ── State management ──────────────────────────────────────────────────────
 

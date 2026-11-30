@@ -187,22 +187,21 @@ class USBStorageEngine private constructor(private val context: Context) {
 
     // ─── Encryption ───────────────────────────────────────────────────────────
 
-    fun encrypt(data: ByteArray): ByteArray {
-        return try {
-            E2EKeyManager.getInstance().encrypt(data)
-        } catch (e: IllegalStateException) {
-            // Fallback so UI actions (chat/mood) don't crash if session key isn't ready yet.
-            data
-        }
-    }
+    /**
+     * Encrypts outbound payload bytes. Fails closed: the caller must surface the
+     * error. There is intentionally no identity fallback — returning plaintext
+     * here silently disabled end-to-end encryption for chat, mood and media.
+     */
+    @Throws(IllegalStateException::class)
+    fun encrypt(data: ByteArray): ByteArray = E2EKeyManager.getInstance().encrypt(data)
 
-    fun decrypt(blob: ByteArray): ByteArray {
-        return try {
-            E2EKeyManager.getInstance().decrypt(blob)
-        } catch (e: IllegalStateException) {
-            blob
-        }
-    }
+    /**
+     * Decrypts inbound payload bytes. Throws on a missing key or tampering so the
+     * caller can drop the message and report it, instead of accepting plaintext
+     * on an authenticated channel.
+     */
+    @Throws(Exception::class)
+    fun decrypt(blob: ByteArray): ByteArray = E2EKeyManager.getInstance().decrypt(blob)
 
     // ─── Lifecycle ────────────────────────────────────────────────────────────
 

@@ -21,6 +21,7 @@ class E2EKeyManager private constructor() {
         private const val ALGORITHM_ECDH = "ECDH"
         private const val CURVE = "secp256r1"
         private const val HKDF_INFO = "calcvault-session-v6"
+        private const val AES_KEY_BYTES = 32
         private const val GCM_IV_LEN = 12
         private const val GCM_TAG_LEN = 128
         private const val SESSION_ROTATION_MS = 3600000 // 1 hour
@@ -119,7 +120,11 @@ class E2EKeyManager private constructor() {
     }
 
     private fun deriveFreshSessionKey(ikm: ByteArray): SecretKey {
-        val salt = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        // Deterministic salt is REQUIRED: both devices derive from the same ECDH
+        // secret, so a random salt (the previous behaviour) guaranteed that the
+        // two sides ended up with different keys and every frame failed to
+        // decrypt. Domain separation comes from HKDF_INFO, not from the salt.
+        val salt = ByteArray(32)
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(salt, "HmacSHA256"))
         val prk = mac.doFinal(ikm)
@@ -130,6 +135,22 @@ class E2EKeyManager private constructor() {
 
         return SecretKeySpec(okm.copyOf(32), "AES")
     }
+
+    /**
+     * Installs a session key negotiated elsewhere (the transport layer's X3DH +
+     * Double Ratchet session). This is the supported way to make the media and
+     * storage paths use the same authenticated key as messaging.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun installSessionKey(key: ByteArray) {
+        require(key.size == AES_KEY_BYTES) { "session key must be $AES_KEY_BYTES bytes" }
+        sessionKey = SecretKeySpec(key.copyOf(), "AES")
+        sessionEstablishedAt = System.currentTimeMillis()
+        forceRotation = false
+    }
+
+    /** True when a key exists. Callers must check before using media paths. */
+    fun hasSessionKey(): Boolean = sessionKey != null
 
     fun needsRotation(): Boolean {
         if (sessionKey == null) return true

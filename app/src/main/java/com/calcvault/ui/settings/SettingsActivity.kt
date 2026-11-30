@@ -12,6 +12,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.calcvault.auth.BiometricHelper
 import com.calcvault.auth.UnlockManager
 import com.calcvault.companion.CompanionBridgeController
@@ -22,6 +23,8 @@ import com.calcvault.network.SecurePairingManager
 import com.calcvault.notifications.CustomNotificationManager
 import com.calcvault.notifications.DefaultNotificationSettings
 import com.calcvault.network.bluetooth.BluetoothTransport
+import com.calcvault.network.transport.TorRoutingGate
+import com.calcvault.network.transport.TransportConfig
 import com.calcvault.storage.USBStorageEngine
 import com.calcvault.storage.provider.StorageManager
 import com.calcvault.ui.browser.PrivateBrowserActivity
@@ -340,6 +343,71 @@ class SettingsActivity : AppCompatActivity() {
 
         addSettingRow("Partner Nickname", secondary = SessionManager.partnerNickname.ifBlank { "Not set" }) {
             showPartnerNicknamePicker()
+        }
+
+        addDivider()
+
+        // ─── Private Networking (Tor / TURN / relay) ───────────────────
+        addSectionTitle("🧅 Private Networking")
+        val transportConfig = TransportConfig(this)
+
+        addSettingToggle("Route through Tor", transportConfig.torEnabled) { enabled ->
+            if (!enabled) {
+                transportConfig.torEnabled = false
+                toast("Tor disabled. Calls and screen share can use WebRTC again.")
+                rebuildUI()
+                return@addSettingToggle
+            }
+            if (!transportConfig.torConfigured()) {
+                transportConfig.torEnabled = false
+                toast("Set the SOCKS host, port and onion service first.")
+                rebuildUI()
+                return@addSettingToggle
+            }
+            // Only enable after a real probe of the SOCKS route succeeds.
+            val gate = TorRoutingGate(
+                transportConfig.torSocksHost,
+                transportConfig.torSocksPort,
+                transportConfig.torOnionTarget
+            ) { host, port -> probeSocksEndpoint(host, port) }
+            lifecycleScope.launch {
+                val verified = withContext(Dispatchers.IO) { gate.verify() }
+                transportConfig.torEnabled = verified
+                if (verified) {
+                    toast("Tor route verified. Chat, files and sync use the relay only; calls are blocked.")
+                    android.app.AlertDialog.Builder(this@SettingsActivity)
+                        .setTitle("Tor mode enabled")
+                        .setMessage(
+                            "Supported over Tor: chat, files, sync (relayed, still end-to-end encrypted).\n\n" +
+                                "Blocked: calls and screen share, because WebRTC would leak your IP."
+                        )
+                        .setPositiveButton("OK", null)
+                        .show()
+                } else {
+                    toast(
+                        "Tor route not reachable at ${transportConfig.torSocksHost}:" +
+                            "${transportConfig.torSocksPort}. Tor stays off."
+                    )
+                }
+                rebuildUI()
+            }
+        }
+        addSettingRow(
+            "Tor SOCKS Proxy",
+            secondary = "${transportConfig.torSocksHost}:${transportConfig.torSocksPort}"
+        ) { showTorRouteDialog(transportConfig) }
+        addSettingRow(
+            "Tor Onion Service",
+            secondary = transportConfig.torOnionTarget.ifBlank { "Not set (required for relay)" }
+        ) { showTorOnionDialog(transportConfig) }
+
+        addSettingRow(
+            "TURN Servers",
+            secondary = turnSummary(transportConfig)
+        ) { showTurnConfigDialog(transportConfig) }
+        addSettingToggle("Calls require TURN", transportConfig.relayRequiresTurn) { enabled ->
+            transportConfig.relayRequiresTurn = enabled
+            toast(if (enabled) "Calls will not start without TURN" else "Direct/STUN calls allowed")
         }
 
         addDivider()
@@ -1281,4 +1349,118 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
     }
+
+    private fun turnSummary(config: TransportConfig): String {
+        val ice = config.iceConfig()
+        val turn = ice.effectiveTurnEntries.size
+        return if (turn == 0) {
+            "Not configured (STUN only)"
+        } else {
+            "$turn TURN server(s) configured"
+        }
+    }
+
+    /** TCP connect probe; a SOCKS proxy that accepts is reachable. */
+    private fun probeSocksEndpoint(host: String, port: Int): Boolean = try {
+        java.net.Socket().use { socket ->
+            socket.connect(java.net.InetSocketAddress(host, port), 4000)
+            true
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun showTorRouteDialog(config: TransportConfig) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 0)
+        }
+        val host = EditText(this).apply {
+            hint = "SOCKS host"
+            setText(config.torSocksHost)
+        }
+        val port = EditText(this).apply {
+            hint = "SOCKS port"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(config.torSocksPort.toString())
+        }
+        container.addView(host)
+        container.addView(port)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Tor SOCKS Proxy")
+            .setMessage(
+                "Run Tor (e.g. Orbot) and point this at its SOCKS port. " +
+                    "Tor stays off until the route verifies."
+            )
+            .setView(container)
+            .setPositiveButton("Save") { _, _ ->
+                val newPort = port.text.toString().toIntOrNull()
+                if (newPort == null || newPort !in 1..65535) {
+                    toast("Invalid SOCKS port")
+                    return@setPositiveButton
+                }
+                config.torSocksHost = host.text.toString()
+                config.torSocksPort = newPort
+                config.torEnabled = false
+                toast("Tor proxy saved. Enable Tor to verify the route.")
+                rebuildUI()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showTorOnionDialog(config: TransportConfig) {
+        val input = EditText(this).apply {
+            hint = "your-relay-address.onion:443"
+            setText(config.torOnionTarget)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Tor Onion Service")
+            .setMessage(
+                "The .onion address of your own relay. Payloads stay end-to-end encrypted; " +
+                    "the relay stays blind."
+            )
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                config.torOnionTarget = input.text.toString()
+                config.torEnabled = false
+                toast("Onion service saved. Enable Tor to verify the route.")
+                rebuildUI()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showTurnConfigDialog(config: TransportConfig) {
+        val input = EditText(this).apply {
+            hint = "turns:turn.example.org:5349?transport=tcp,user,secret"
+            setText(config.iceServerList)
+            minLines = 3
+            gravity = android.view.Gravity.TOP
+            setTextSize(12f)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("TURN Servers")
+            .setMessage(
+                "One entry per line: turns:host:5349?transport=tcp,username,password\n\n" +
+                    "Leave empty to use STUN only. Calls will then work on the same network and on " +
+                    "non-symmetric NATs, but not across symmetric NATs. Credentials stay on this device."
+            )
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                config.iceServerList = input.text.toString()
+                val parsed = config.iceConfig()
+                toast("${parsed.effectiveTurnEntries.size} TURN server(s) saved")
+                rebuildUI()
+            }
+            .setNeutralButton("Clear") { _, _ ->
+                config.iceServerList = ""
+                config.clearVendedCredentials()
+                toast("TURN configuration cleared")
+                rebuildUI()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
 }

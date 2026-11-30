@@ -161,6 +161,9 @@ class NetworkMessageEngine(
     var onUpdateAvailable: ((UpdateInfo) -> Unit)? = null
     var onControlSignalReceived: ((JSONObject) -> Unit)? = null
 
+    /** Reports security failures (payload failed auth, rejected frame) to the UI. */
+    var onSecurityError: ((String) -> Unit)? = null
+
     fun initialize(localId: String, partnerId: String, discovery: String, relay: String? = null) {
         restartEngineScopeIfNeeded()
         stopLoops()
@@ -509,7 +512,11 @@ class NetworkMessageEngine(
     ) {
         if (!rememberReceivedMessage(messageId)) return
 
-        val decodedBytes = decodeOpaquePayload(payload)
+        val decodedBytes = try {
+            decodeOpaquePayload(payload)
+        } catch (_: IllegalStateException) {
+            return
+        }
         val record = when (type) {
             AppendOnlyMessageDB.MSG_IMAGE,
             AppendOnlyMessageDB.MSG_VIDEO,
@@ -667,11 +674,16 @@ class NetworkMessageEngine(
         return merged
     }
 
+    /**
+     * Decrypts an inbound payload. Fail closed: a payload that does not decrypt
+     * on an encrypted channel is dropped and reported, never accepted as plaintext.
+     */
     private fun decodeOpaquePayload(payload: ByteArray): ByteArray {
         return try {
             storageEngine.decrypt(payload)
-        } catch (_: Exception) {
-            payload.copyOf()
+        } catch (error: Exception) {
+            onSecurityError?.invoke("Rejected message: payload failed authentication (${error.message})")
+            throw IllegalStateException("payload_authentication_failed", error)
         }
     }
 

@@ -1,9 +1,9 @@
 'use strict';
 
-const http = require('http');
-const https = require('https');
-const { URL } = require('url');
-const WebSocket = require('ws');
+import http from 'node:http';
+import https from 'node:https';
+import { URL } from 'node:url';
+import WebSocket, { WebSocketServer } from 'ws';
 
 const HOP_BY_HOP_HEADERS = new Set([
   'connection',
@@ -215,7 +215,7 @@ function bridgeWebSockets(clientWs, upstreamWs) {
 }
 
 function attachWebSocketProxy(server, options = {}) {
-  const wss = new WebSocket.Server({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (req, socket, head) => {
     const targetUrl = buildForwardUrl(
@@ -358,7 +358,7 @@ function startCompatibilityProxy(options = {}) {
   };
 }
 
-module.exports = {
+export {
   buildCompatibilityErrorHeaders,
   buildForwardUrl,
   canonicalRequest,

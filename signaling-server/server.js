@@ -3,6 +3,8 @@
 const http = require('http');
 const { URL, URLSearchParams } = require('url');
 
+const v2 = require('./v2');
+
 const DEFAULTS = {
   signalTtlMs: 60_000,
   relayTtlMs: 15 * 60_000,
@@ -750,11 +752,21 @@ function cleanupState(state, config) {
 
 function createHttpHandler(state, options = {}) {
   const config = { ...DEFAULTS, ...options };
+  const relayV2 = state.relayV2 || null;
 
   return async function httpHandler(req, res) {
     if (req.method === 'OPTIONS') {
       buildTextResponse(res, 204, '');
       return;
+    }
+
+    // Authenticated, blind relay + TURN broker. Handled before the legacy
+    // in-memory endpoints so v2 bodies never reach the legacy parser.
+    if (relayV2 && (req.url || '').startsWith('/v2/')) {
+      const urlV2 = new URL(req.url || '/', 'http://localhost');
+      const signedPath = (req.url || urlV2.pathname).slice(0, 2048);
+      const handled = await v2.handleV2Request(relayV2, req, res, urlV2, signedPath);
+      if (handled) return;
     }
 
     if (isRateLimited(state, getRemoteIp(req), config)) {
@@ -865,6 +877,54 @@ function attachRoomLifetime(state, roomCode, config) {
   state.roomTimeouts.set(roomCode, timeout);
 }
 
+/**
+ * Upgrade routing for servers that host more than one WebSocket endpoint.
+ *
+ * Each registered handler only claims the paths it accepts; a request that no
+ * handler claims is rejected once, with 404, instead of every handler trying to
+ * answer it. Handlers are matched in registration order, so a specific path such
+ * as `/v2` must be registered before a catch-all `/`.
+ */
+const upgradeHandlers = new WeakMap();
+
+function attachUpgradeHandler(server, handler) {
+  let handlers = upgradeHandlers.get(server);
+  if (!handlers) {
+    handlers = [];
+    upgradeHandlers.set(server, handlers);
+    server.on('upgrade', (req, socket, head) => {
+      const requestPath = (req.url || '/').split('?')[0];
+      for (const candidate of handlers) {
+        if (!candidate.acceptsPath(requestPath)) continue;
+        candidate.handle(req, socket, head);
+        return;
+      }
+      try {
+        socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      } catch (_) {
+        // ignore
+      }
+      try {
+        socket.destroy();
+      } catch (_) {
+        // ignore
+      }
+    });
+  }
+  handlers.push(handler);
+  return () => {
+    const index = handlers.indexOf(handler);
+    if (index >= 0) handlers.splice(index, 1);
+  };
+}
+
+/** Exact match, or a prefix match for a trailing `*` (e.g. `/ws/*`). */
+function matchesWsPath(requestPath, wsPath) {
+  if (!wsPath || wsPath === '/') return true;
+  if (wsPath.endsWith('*')) return requestPath.startsWith(wsPath.slice(0, -1));
+  return requestPath === wsPath || requestPath === wsPath + '/';
+}
+
 function attachPairingWebSocket({ server = null, port = null, path = '/', state, options = {} }) {
   let WebSocket;
   try {
@@ -875,9 +935,21 @@ function attachPairingWebSocket({ server = null, port = null, path = '/', state,
 
   const config = { ...DEFAULTS, ...options };
   const wsPath = sanitizePath(path || '/');
+  // `noServer` + an explicit upgrade handler: attaching several `ws` servers to
+  // one HTTP server makes each of them abort handshakes for paths it does not
+  // own, so the first one registered would 400 every other endpoint (this broke
+  // `/v2` push entirely). Paths are matched here instead.
   const wss = server
-    ? new WebSocket.Server({ server, path: wsPath })
+    ? new WebSocket.Server({ noServer: true })
     : new WebSocket.Server({ port });
+  if (server) {
+    attachUpgradeHandler(server, {
+      acceptsPath: (requestPath) => matchesWsPath(requestPath, wsPath),
+      handle: (req, socket, head) => {
+        wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+      },
+    });
+  }
 
   wss.on('connection', (ws) => {
     let currentRoom = null;
@@ -949,6 +1021,13 @@ function attachPairingWebSocket({ server = null, port = null, path = '/', state,
 function createUnifiedServer(options = {}) {
   const config = { ...DEFAULTS, ...options };
   const state = options.state || createState();
+  state.relayV2 = state.relayV2 || v2.createRelayV2({
+    turnUrls: config.turnUrls || process.env.TURN_URLS,
+    turnStaticSecret: config.turnStaticSecret || process.env.TURN_STATIC_SECRET,
+    turnCredentialTtlSeconds: config.turnCredentialTtlSeconds,
+    maxQueueDepth: config.v2MaxQueueDepth,
+    maxRelayTtlMs: config.v2MaxRelayTtlMs,
+  });
   const handler = createHttpHandler(state, config);
 
   const server = http.createServer((req, res) => {
@@ -968,6 +1047,10 @@ function createUnifiedServer(options = {}) {
     state,
     cleanup() {
       clearInterval(cleanupTimer);
+      if (state.relayV2) {
+        state.relayV2.close();
+        state.relayV2 = null;
+      }
       state.sessions.clear();
       state.signalQueues.clear();
       state.relayQueues.clear();
@@ -983,8 +1066,21 @@ function startServer() {
   const PORT = Number(process.env.PORT || 3000);
   const WS_PATH = sanitizePath(process.env.WS_PATH || '/ws');
 
-  const { server, state, cleanup } = createUnifiedServer();
+  const { server, state, cleanup } = createUnifiedServer(process.env.TURN_URLS || process.env.TURN_STATIC_SECRET
+    ? {
+      turnUrls: process.env.TURN_URLS,
+      turnStaticSecret: process.env.TURN_STATIC_SECRET,
+      turnCredentialTtlSeconds: Number(process.env.TURN_CREDENTIAL_TTL_SECONDS || 3600),
+    }
+    : {});
   const webSockets = [];
+
+  // Register `/v2` before the pairing sockets: the last pairing socket may be a
+  // catch-all `/`, and paths are matched in registration order.
+  const relayWs = state.relayV2
+    ? v2.attachRelayV2WebSocket(server, state.relayV2, { path: '/v2', attachUpgrade: attachUpgradeHandler })
+    : null;
+  if (relayWs) webSockets.push(relayWs.wss);
 
   const primaryWs = attachPairingWebSocket({ server, state, path: WS_PATH });
   if (primaryWs) webSockets.push(primaryWs);
@@ -1023,6 +1119,9 @@ function startServer() {
 module.exports = {
   DEFAULTS,
   attachPairingWebSocket,
+  attachUpgradeHandler,
+  matchesWsPath,
+  attachRelayV2WebSocket: v2.attachRelayV2WebSocket,
   buildPeerLookup,
   cleanupState,
   createHttpHandler,
