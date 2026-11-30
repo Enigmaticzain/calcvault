@@ -39,6 +39,11 @@ import com.calcvault.ui.vault.VaultFilesActivity
 import com.calcvault.watchtogether.WatchTogetherActivity
 import com.calcvault.house.DualCompanionHouseActivity
 import com.calcvault.utils.SessionManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class MainVaultActivity : AppCompatActivity() {
 
@@ -46,6 +51,9 @@ class MainVaultActivity : AppCompatActivity() {
     private lateinit var animEngine: EmotionalAnimationEngine
     private lateinit var messageDB: AppendOnlyMessageDB
     private lateinit var networkEngine: NetworkMessageEngine
+
+    /** Lives as long as the activity; cancelled in [onDestroy]. */
+    private val transportScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var rootLayout: FrameLayout? = null
     private var partnerUserId: String = "sanu"
     private var peerSession: PeerSession? = null
@@ -117,7 +125,13 @@ class MainVaultActivity : AppCompatActivity() {
         if (session.sasCode != null && session.verification() is PeerVerification.Verified) return
         val bootstrap = SessionBootstrap(
             session = session,
-            sendSignal = { type, payload -> networkEngine.sendControlSignal(type, payload) },
+            // `sendControlSignal` is suspending; the bootstrap contract is
+            // fire-and-forget with an optimistic result. A failed send surfaces
+            // as a missing handshake reply, which the user sees as "no code".
+            sendSignal = { type, payload ->
+                transportScope.launch { networkEngine.sendControlSignal(type, payload) }
+                true
+            },
             onSasAvailable = { code -> runOnUiThread { showSasConfirmation(code) } }
         )
         sessionBootstrap = bootstrap
@@ -430,6 +444,10 @@ class MainVaultActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        transportScope.cancel()
+        peerSession?.close()
+        peerSession = null
+        sessionBootstrap = null
         networkEngine.disconnect()
         ThemeApplicator.detach(this)
     }

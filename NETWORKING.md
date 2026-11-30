@@ -4,6 +4,10 @@ This document describes how CalcVault actually moves data between two devices,
 what is verified by automated tests, and what still requires deployed
 infrastructure or physical devices.
 
+See `NETWORKING_REPAIR.md` for the defect audit behind this design: the two
+server bugs that made relay push non-functional, the key-derivation mismatch, and
+every plaintext fallback that was removed.
+
 Short version:
 
 - **Every payload is sealed on the sending device** with AES-256-GCM before any

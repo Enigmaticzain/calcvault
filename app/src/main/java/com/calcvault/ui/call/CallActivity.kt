@@ -14,7 +14,6 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.calcvault.call.CallEngine
-import com.calcvault.crypto.E2EKeyManager
 import com.calcvault.databinding.ActivityCallBinding
 import com.calcvault.emotional.EmotionalAnimationEngine
 import com.calcvault.emotional.ThemeEngine
@@ -93,19 +92,16 @@ class CallActivity : AppCompatActivity() {
             return
         }
         callEngine.attachTransport(session, TransportSessionFactory.iceConfig(this))
-        session.onSessionEstablished = { handshake ->
-            runCatching {
-                com.calcvault.crypto.E2EKeyManager.getInstance().installSessionKey(handshake.sessionKey)
-            }
-        }
         // Media frames on the LAN fallback share the session keys once a
         // handshake completes; until then the socket path fails closed.
+        //
+        // Chain instead of assigning: the factory already installed a callback
+        // that pushes the key into E2EKeyManager, and replacing it here would
+        // silently un-wire media/storage encryption.
+        val previousOnEstablished = session.onSessionEstablished
         session.onSessionEstablished = { handshake ->
-            runCatching {
-                E2EKeyManager.getInstance().installSessionKey(handshake.sessionKey)
-            }.onSuccess {
-                callEngine.installMediaFrameCipher(handshake.sessionKey)
-            }
+            previousOnEstablished?.invoke(handshake)
+            callEngine.installMediaFrameCipher(handshake.sessionKey)
         }
         themeEngine = ThemeEngine(this)
         animEngine = EmotionalAnimationEngine(this, binding.root)
