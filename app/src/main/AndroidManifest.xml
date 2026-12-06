@@ -50,6 +50,18 @@
         android:largeHeap="true"
         android:networkSecurityConfig="@xml/network_security_config">
 
+        <activity android:name=".widget.WidgetSettingsActivity" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+        </activity>
+        <receiver android:name=".widget.QuickWidgetProvider" android:exported="false" android:label="Quick actions — Home">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_home_info" />
+        </receiver>
+        <receiver android:name=".widget.LockQuickWidgetProvider" android:exported="false" android:label="Quick actions — Lock screen">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_lock_info" />
+        </receiver>
+
         <!-- Entry point — only visible launcher activity -->
         <activity android:name=".ui.calculator.CalculatorActivity"
             android:exported="true" android:screenOrientation="portrait"

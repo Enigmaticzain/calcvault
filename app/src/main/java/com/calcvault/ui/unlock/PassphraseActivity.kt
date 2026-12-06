@@ -81,7 +81,7 @@ class PassphraseActivity : AppCompatActivity() {
         }
         binding.btnUnlock.setOnClickListener { attemptUnlock() }
         binding.btnBiometric.apply {
-            isEnabled = bioHelper.isAvailable()
+            isEnabled = bioHelper.isAvailable() && !intent.hasExtra(com.calcvault.widget.QuickWidgetProvider.EXTRA_ACTION)
             setOnClickListener { launchBio { proceedToVault() } }
         }
         binding.btnCancel.setOnClickListener {
@@ -110,7 +110,7 @@ class PassphraseActivity : AppCompatActivity() {
                 // Re-enable UI
                 binding.btnUnlock.isEnabled = true
                 binding.etPassphrase.isEnabled = true
-                binding.btnBiometric.isEnabled = bioHelper.isAvailable()
+                binding.btnBiometric.isEnabled = bioHelper.isAvailable() && !intent.hasExtra(com.calcvault.widget.QuickWidgetProvider.EXTRA_ACTION)
                 handleUnlockResult(result, input)
             }
         }.start()
@@ -217,6 +217,13 @@ class PassphraseActivity : AppCompatActivity() {
         startActivity(
             Intent(this, MainVaultActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                val widget = com.calcvault.widget.QuickWidgetProvider
+                val action = intent.getStringExtra(widget.EXTRA_ACTION)
+                val surface = intent.getStringExtra(widget.EXTRA_SURFACE)
+                if (SessionManager.isVaultOpen && widget.allowed(this@PassphraseActivity, surface, action)) {
+                    putExtra(widget.EXTRA_ACTION, action)
+                    putExtra(widget.EXTRA_SURFACE, surface)
+                }
             }
         )
         overridePendingTransition(0, 0); finish()
@@ -246,7 +253,7 @@ class PassphraseActivity : AppCompatActivity() {
             }
             override fun onFinish() {
                 binding.btnUnlock.isEnabled = true
-                binding.btnBiometric.isEnabled = bioHelper.isAvailable()
+                binding.btnBiometric.isEnabled = bioHelper.isAvailable() && !intent.hasExtra(com.calcvault.widget.QuickWidgetProvider.EXTRA_ACTION)
                 binding.etPassphrase.isEnabled = true
                 binding.tvStatus.text = ""
             }
@@ -267,7 +274,7 @@ class PassphraseActivity : AppCompatActivity() {
             }
             override fun onFinish() {
                 binding.btnUnlock.isEnabled = true
-                binding.btnBiometric.isEnabled = bioHelper.isAvailable()
+                binding.btnBiometric.isEnabled = bioHelper.isAvailable() && !intent.hasExtra(com.calcvault.widget.QuickWidgetProvider.EXTRA_ACTION)
                 binding.etPassphrase.isEnabled = true
                 binding.tvStatus.text = ""
             }

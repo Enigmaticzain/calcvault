@@ -58,6 +58,32 @@ class MainVaultActivity : AppCompatActivity() {
         networkEngine = NetworkMessageEngine(this, messageDB, USBStorageEngine.getInstance(this))
 
         refreshUI()
+        openWidgetAction()
+    }
+
+    private fun openWidgetAction() {
+        val widget = com.calcvault.widget.QuickWidgetProvider
+        val action = intent.getStringExtra(widget.EXTRA_ACTION)
+        val surface = intent.getStringExtra(widget.EXTRA_SURFACE)
+        intent.removeExtra(widget.EXTRA_ACTION)
+        intent.removeExtra(widget.EXTRA_SURFACE)
+        if (!SessionManager.isVaultOpen || !widget.allowed(this, surface, action)) return
+        val destination = when (action) {
+            "reply" -> Intent(this, ChatActivity::class.java)
+            "snap" -> Intent(this, com.calcvault.ui.media.SnapCameraActivity::class.java)
+            "notes" -> Intent(this, NotesListActivity::class.java)
+            "call", "video" -> Intent(this, com.calcvault.ui.call.CallActivity::class.java)
+                .putExtra("is_video", action == "video")
+            else -> return
+        }
+        if (action == "call" || action == "video") {
+            AlertDialog.Builder(this).setTitle(if (action == "video") "Start video call?" else "Start voice call?")
+                .setMessage("Call your paired partner?")
+                .setPositiveButton("Call") { _, _ -> startActivity(destination) }
+                .setNegativeButton("Cancel", null).show()
+        } else {
+            startActivity(destination)
+        }
     }
 
     private fun initNetworkEngine() {

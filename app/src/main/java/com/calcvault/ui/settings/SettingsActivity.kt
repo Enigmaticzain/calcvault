@@ -79,6 +79,10 @@ class SettingsActivity : AppCompatActivity() {
         scroll.addView(scrollLayout)
 
         addHeader("Settings")
+        addSectionTitle("Widgets")
+        addSettingRow("Home & lock-screen widgets", secondary = "Choose quick call, reply, snap and more") {
+            startActivity(Intent(this, com.calcvault.widget.WidgetSettingsActivity::class.java))
+        }
 
         addSectionTitle("🔐 Security")
         addSettingRow("Change Passphrase") { showChangePassphrase() }
